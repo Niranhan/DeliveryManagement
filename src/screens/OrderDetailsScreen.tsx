@@ -1,11 +1,11 @@
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAppData } from '@/context/AppDataContext';
-import { marginOf, formatRsPlain } from '@/types';
+import { marginOf, formatRsPlain, formatMargin, officeBadgeOf } from '@/types';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { OfficeBadge } from '@/components/ui/OfficeBadge';
-import { marginOf, formatRsPlain, formatMargin, officeBadgeOf } from '@/types';
+import type { OfficeBadgeDisplayState } from '@/components/ui/OfficeBadge';
 import { marginCls } from '@/utils/marginDisplay';
 import { CheckCircle, Clock, User } from 'lucide-react';
 
@@ -25,6 +25,9 @@ export function OrderDetailsScreen() {
   }
 
   const margin = marginOf(order);
+  const badge: OfficeBadgeDisplayState | null =
+    officeBadgeOf(order) ?? (order.collectionMode === 'office' ? 'waiting' : null);
+
   const fmtTime = (iso: string) =>
     new Date(iso).toLocaleString('en-US', {
       hour: 'numeric',
@@ -40,10 +43,10 @@ export function OrderDetailsScreen() {
 
       <div className="page-pad pt-2 pb-6 space-y-4">
         <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-bold text-ink-900">{order.orderNumber}</span>
             <StatusBadge status={order.status} />
-            {officeBadgeOf(order) && <OfficeBadge state={officeBadgeOf(order)!} />}
+            {badge && <OfficeBadge state={badge} />}
           </div>
           <p className="mt-1 text-sm font-semibold text-ink-700">{order.restaurantName}</p>
 
@@ -77,37 +80,49 @@ export function OrderDetailsScreen() {
               <span className="text-base font-bold text-ink-900">{formatRsPlain(order.paidToRestaurant)}</span>
             </div>
 
-            {order.status === 'COMPLETED' && officeBadgeOf(order) === 'pending' && (
+            {order.status === 'COMPLETED' && badge === 'pending' && (
               <div className="rounded-xl bg-warning-50 px-3 py-2.5 text-sm text-warning-700">
                 Office owes you {formatRsPlain(order.paidToRestaurant)}. Track this under Pending from Office.
               </div>
             )}
 
-            {order.status === 'COMPLETED' && officeBadgeOf(order) === 'settled-later' && (
+            {order.status === 'COMPLETED' && badge === 'settled-later' && (
               <div className="rounded-xl bg-ink-50 px-3 py-2.5 text-sm text-ink-600">
-                Settled by the office after the duty closed — {formatRsPlain(order.paidToRestaurant)}. Not part of
+                Settled by the office after the duty closed: {formatRsPlain(order.paidToRestaurant)}. Not part of
                 that day's collected totals.
               </div>
             )}
 
             {order.status === 'COMPLETED' && order.collectedFromCustomer != null && (
               <>
+                {badge === 'settled' && (
+                  <div className="rounded-xl bg-success-50 px-3 py-2.5 text-sm text-success-700">
+                    The office paid you during the duty, so this counts as collected money.
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-ink-500">Collected from customer</span>
-                  <span className="text-base font-bold text-ink-900">{formatRsPlain(order.collectedFromCustomer)}</span>
+                  <span className="text-sm text-ink-500">
+                    {badge === 'settled' ? 'Received from office' : 'Collected from customer'}
+                  </span>
+                  <span className="text-base font-bold text-ink-900">
+                    {formatRsPlain(order.collectedFromCustomer)}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between border-t border-ink-100 pt-3">
                   <span className="text-sm font-semibold text-ink-700">Margin</span>
                   <span className={`text-lg font-bold ${marginCls(margin)}`}>{formatMargin(margin)}</span>
                 </div>
+                {margin < 0 && (
+                  <p className="text-xs text-danger-600">Paid more than collected on this order.</p>
+                )}
               </>
             )}
 
             {order.status === 'WAITING' && (
               <div className="rounded-xl bg-warning-50 px-3 py-2.5 text-sm text-warning-700">
                 {order.collectionMode === 'office'
-                  ? 'Waiting for delivery — the customer will pay the office directly.'
-                  : 'Waiting for delivery — collect from customer to complete.'}
+                  ? 'Waiting for delivery. The customer will pay the office directly.'
+                  : 'Waiting for delivery. Collect from the customer to complete.'}
               </div>
             )}
           </div>
