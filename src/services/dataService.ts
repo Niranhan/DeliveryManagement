@@ -204,7 +204,7 @@ export const orderService = {
 
   // restaurantName is now passed in by the caller (already known from the
   // cached orders list) instead of re-fetching all restaurants here.
-  async completeOrder(
+   async completeOrder(
     id: string,
     input: { collectedFromCustomer: number; restaurantName: string },
   ): Promise<Order | undefined> {
@@ -215,6 +215,10 @@ export const orderService = {
         status: 'COMPLETED',
         completed_at: new Date().toISOString(),
         collected_from_customer: input.collectedFromCustomer,
+        // An order created as "office" but collected by the rider must
+        // become a normal rider order, or the database rejects it.
+        collection_mode: 'rider',
+        office_settlement_status: null,
       })
       .eq('id', id)
       .eq('user_id', userId)
