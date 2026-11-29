@@ -1,9 +1,11 @@
 import { useAppData } from '@/context/AppDataContext';
 import { computeStats, computeRestaurantBreakdown } from '@/utils/stats';
-import { formatRsPlain } from '@/types';
+import { formatRsPlain, formatMargin } from '@/types';
+import { marginCls } from '@/utils/marginDisplay';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
+import { MarginStatCard } from '@/components/ui/MarginStatCard';
 
 export function DailySummaryScreen() {
   const { currentDutyOrders } = useAppData();
@@ -19,12 +21,12 @@ export function DailySummaryScreen() {
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">Today's Summary</h2>
           <div className="grid grid-cols-2 gap-2.5">
             <StatCard label="Orders Completed" value={String(stats.completedCount)} emphasis />
-            <StatCard label="Total Margin" value={formatRsPlain(stats.totalMargin)} tone="success" emphasis />
+            <MarginStatCard label="Total Margin" amount={stats.totalMargin} />
             <StatCard label="Paid to Restaurants" value={formatRsPlain(stats.totalPaid)} />
             <StatCard label="Collected from Customers" value={formatRsPlain(stats.totalCollected)} />
             {stats.officeOwesMe > 0 && (
               <div className="col-span-2">
-                <StatCard label="Office Owes Me" value={formatRsPlain(stats.officeOwesMe)} tone="warning" emphasis />
+                <StatCard label="Office Owes Me (today's orders)" value={formatRsPlain(stats.officeOwesMe)} tone="warning" emphasis />
               </div>
             )}
           </div>
@@ -53,8 +55,8 @@ export function DailySummaryScreen() {
                     </div>
                     <div>
                       <p className="text-[11px] uppercase tracking-wide text-ink-400">Margin</p>
-                      <p className={`text-sm font-bold ${row.margin >= 0 ? 'text-success-600' : 'text-danger-600'}`}>
-                        {row.margin >= 0 ? '+' : '-'}Rs. {Math.abs(row.margin).toLocaleString('en-IN')}
+                      <p className={`text-sm font-bold ${marginCls(row.margin)}`}>
+                        {formatMargin(row.margin)}
                       </p>
                     </div>
                   </div>
