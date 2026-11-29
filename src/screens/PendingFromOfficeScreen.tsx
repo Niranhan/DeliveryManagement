@@ -14,23 +14,24 @@ import { Building2, Check, Undo2, Lock } from 'lucide-react';
 type Dialog =
   | { kind: 'none' }
   | { kind: 'confirm-single'; order: Order; dutyStatus: 'OPEN' | 'CLOSED' }
-  | { kind: 'amount'; order: Order }
   | { kind: 'confirm-bulk' }
   | { kind: 'settled-at-restaurant-amount'; count: number; total: number };
 
 export function PendingFromOfficeScreen() {
-  const { refresh } = useAppData();
+  const { refresh, currentDuty } = useAppData();
   const [pending, setPending] = useState<Order[]>([]);
   const [settled, setSettled] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [bulkRunning, setBulkRunning] = useState(false);
   const [dialog, setDialog] = useState<Dialog>({ kind: 'none' });
   const [amountInput, setAmountInput] = useState('');
   const [amountError, setAmountError] = useState('');
 
+  // Note: load() does not clear the error, so messages set by the caller
+  // stay visible after a refresh.
   const load = async () => {
-    setError('');
     try {
       const { pending: p, settled: s } = await officeSettlementService.getAll();
       setPending(p);
@@ -54,22 +55,33 @@ export function PendingFromOfficeScreen() {
   const totalPending = pending.reduce((sum, o) => sum + o.paidToRestaurant, 0);
 
   const refetchAfterRejection = async () => {
-    setError('The duty status changed. Refreshing.');
+    setDialog({ kind: 'none' });
+    setAmountInput('');
+    setAmountError('');
     await load();
     await refresh();
+    setError(
+      'Could not complete that. The duty status may have changed, so the list was refreshed. Please try again.',
+    );
   };
 
   // Right before settling, the duty status is re-read fresh from the
-  // database — cached state may be stale.
+  // database, because cached state may be stale.
   const askSettle = async (order: Order) => {
     setUpdatingId(order.id);
     setError('');
     try {
       const dutyStatus = await orderService.getDutyStatusForOrder(order.id);
       if (dutyStatus == null) {
-        setError('This order could not be found. Refreshing.');
         await load();
+        setError('This order could not be found. The list was refreshed.');
         return;
+      }
+      if (dutyStatus === 'OPEN') {
+        // Prefill with the restaurant amount. The rider only edits it if
+        // the office paid a different amount.
+        setAmountInput(String(order.paidToRestaurant));
+        setAmountError('');
       }
       setDialog({ kind: 'confirm-single', order, dutyStatus });
     } catch {
@@ -79,30 +91,19 @@ export function PendingFromOfficeScreen() {
     }
   };
 
-  const settleSingle = async (order: Order, dutyStatus: 'OPEN' | 'CLOSED') => {
+  const settleOpenDuty = async (order: Order) => {
+    const amt = Number(amountInput);
+    if (!amountInput.trim() || Number.isNaN(amt) || amt < 0) {
+      setAmountError('Enter the amount received from the office.');
+      return;
+    }
     setUpdatingId(order.id);
     setError('');
     try {
-      if (dutyStatus === 'OPEN') {
-        const amt = Number(amountInput);
-        if (!amountInput.trim() || isNaN(amt) || amt < 0) {
-          setAmountError('Enter the amount received from the office.');
-          setUpdatingId(null);
-          return;
-        }
-        const ok = await orderService.settleOfficeOrderInDuty(order.id, amt);
-        if (!ok) {
-          setUpdatingId(null);
-          await refetchAfterRejection();
-          return;
-        }
-      } else {
-        const ok = await orderService.settleOfficeOrderAfterClose(order.id);
-        if (!ok) {
-          setUpdatingId(null);
-          await refetchAfterRejection();
-          return;
-        }
+      const ok = await orderService.settleOfficeOrderInDuty(order.id, amt);
+      if (!ok) {
+        await refetchAfterRejection();
+        return;
       }
       setDialog({ kind: 'none' });
       setAmountInput('');
@@ -116,33 +117,68 @@ export function PendingFromOfficeScreen() {
     }
   };
 
-  const settleBulk = async () => {
+  const settleClosedDuty = async (order: Order) => {
+    setDialog({ kind: 'none' });
+    setUpdatingId(order.id);
     setError('');
+    try {
+      const ok = await orderService.settleOfficeOrderAfterClose(order.id);
+      if (!ok) {
+        await refetchAfterRejection();
+        return;
+      }
+      await load();
+      await refresh();
+    } catch {
+      await refetchAfterRejection();
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const settleBulk = async () => {
+    if (bulkRunning) return;
+    setBulkRunning(true);
+    setError('');
+    const targets = [...pending];
     let settledCount = 0;
     let settledTotal = 0;
-    for (const o of pending) {
-      try {
-        const dutyStatus = await orderService.getDutyStatusForOrder(o.id);
-        if (dutyStatus == null) continue;
-        const ok =
-          dutyStatus === 'OPEN'
-            ? await orderService.settleOfficeOrderInDuty(o.id, o.paidToRestaurant)
-            : await orderService.settleOfficeOrderAfterClose(o.id);
-        if (ok) {
-          settledCount++;
-          settledTotal += o.paidToRestaurant;
+
+    try {
+      for (const o of targets) {
+        try {
+          const dutyStatus = await orderService.getDutyStatusForOrder(o.id);
+          if (dutyStatus == null) continue;
+          const ok =
+            dutyStatus === 'OPEN'
+              ? await orderService.settleOfficeOrderInDuty(o.id, o.paidToRestaurant)
+              : await orderService.settleOfficeOrderAfterClose(o.id);
+          if (ok) {
+            settledCount++;
+            settledTotal += o.paidToRestaurant;
+          }
+        } catch {
+          // A rejected update (duty changed mid-bulk) skips that order.
+          // The refetch below brings the list back to the truth.
         }
-      } catch {
-        // A rejected update (duty changed mid-bulk) just skips that order;
-        // the refetch below brings the list back to truth.
       }
+      await load();
+      await refresh();
+    } finally {
+      setBulkRunning(false);
     }
-    await load();
-    await refresh();
-    setDialog({ kind: 'none' });
-    if (settledCount > 0) {
-      setDialog({ kind: 'settled-at-restaurant-amount', count: settledCount, total: settledTotal });
+
+    const skipped = targets.length - settledCount;
+    if (skipped > 0) {
+      setError(
+        `${skipped} order${skipped === 1 ? '' : 's'} could not be settled. Please check the list and try again.`,
+      );
     }
+    setDialog(
+      settledCount > 0
+        ? { kind: 'settled-at-restaurant-amount', count: settledCount, total: settledTotal }
+        : { kind: 'none' },
+    );
   };
 
   const undoSettle = async (order: Order) => {
@@ -151,7 +187,9 @@ export function PendingFromOfficeScreen() {
     try {
       const result = await orderService.undoOfficeSettlement(order.id);
       if (result === 'locked') {
-        setError('This order was settled during an open duty that is now closed, so it can no longer be undone.');
+        setError(
+          'This order was settled during an open duty that is now closed, so it can no longer be undone.',
+        );
         return;
       }
       if (result === 'not-found') {
@@ -167,7 +205,8 @@ export function PendingFromOfficeScreen() {
     }
   };
 
-  const isAmountDialog = dialog.kind === 'amount' || (dialog.kind === 'confirm-single' && dialog.dutyStatus === 'OPEN');
+  const amountDialogOrder =
+    dialog.kind === 'confirm-single' && dialog.dutyStatus === 'OPEN' ? dialog.order : null;
 
   return (
     <AppShell>
@@ -185,7 +224,12 @@ export function PendingFromOfficeScreen() {
           </p>
           {pending.length > 1 && (
             <div className="mt-3">
-              <PrimaryButton size="md" fullWidth onClick={() => setDialog({ kind: 'confirm-bulk' })}>
+              <PrimaryButton
+                size="md"
+                fullWidth
+                disabled={bulkRunning || updatingId !== null}
+                onClick={() => setDialog({ kind: 'confirm-bulk' })}
+              >
                 <Check size={16} />
                 Settle All ({pending.length})
               </PrimaryButton>
@@ -242,7 +286,7 @@ export function PendingFromOfficeScreen() {
                         size="md"
                         fullWidth
                         loading={updatingId === o.id}
-                        disabled={updatingId !== null}
+                        disabled={updatingId !== null || bulkRunning}
                         onClick={() => askSettle(o)}
                       >
                         <Check size={16} />
@@ -258,7 +302,10 @@ export function PendingFromOfficeScreen() {
               <div className="space-y-3">
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-400">Settled</h2>
                 {settled.map((o) => {
-                  const locked = o.settledInDuty;
+                  // Settled during a duty: undo is allowed only while that
+                  // duty is still the open one. After close it is locked.
+                  const dutyIsOpen = currentDuty != null && o.dutyId === currentDuty.id;
+                  const locked = o.settledInDuty && !dutyIsOpen;
                   return (
                     <div key={o.id} className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
                       <div className="flex items-start justify-between gap-2">
@@ -293,7 +340,7 @@ export function PendingFromOfficeScreen() {
                             size="md"
                             fullWidth
                             loading={updatingId === o.id}
-                            disabled={updatingId !== null}
+                            disabled={updatingId !== null || bulkRunning}
                             onClick={() => undoSettle(o)}
                           >
                             <Undo2 size={16} />
@@ -310,7 +357,7 @@ export function PendingFromOfficeScreen() {
         )}
       </div>
 
-      {/* Confirm settle for a single order */}
+      {/* Settle when the duty is CLOSED: simple confirmation, no amount */}
       <ConfirmDialog
         open={dialog.kind === 'confirm-single' && dialog.dutyStatus === 'CLOSED'}
         title="Mark as settled?"
@@ -323,40 +370,31 @@ export function PendingFromOfficeScreen() {
         icon={<Check size={24} className="text-success-600" />}
         onConfirm={() => {
           if (dialog.kind === 'confirm-single') {
-            const { order, dutyStatus } = dialog;
-            setDialog({ kind: 'none' });
-            setUpdatingId(order.id);
-            orderService
-              .settleOfficeOrderAfterClose(order.id)
-              .then(async (ok) => {
-                if (!ok) await refetchAfterRejection();
-                else {
-                  await load();
-                  await refresh();
-                }
-              })
-              .catch(() => refetchAfterRejection())
-              .finally(() => setUpdatingId(null));
+            void settleClosedDuty(dialog.order);
           }
         }}
         onCancel={() => setDialog({ kind: 'none' })}
       />
 
-      {/* Open-duty settle: collect the amount received from the office */}
-      {isAmountDialog && dialog.kind === 'confirm-single' && (
+      {/* Settle when the duty is OPEN: amount received from the office */}
+      {amountDialogOrder && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
           role="dialog"
           aria-modal="true"
         >
-          <div className="absolute inset-0 bg-black/40" onClick={() => !updatingId && setDialog({ kind: 'none' })} />
+          <div
+            className="absolute inset-0 bg-black/40"
+            onClick={() => updatingId === null && setDialog({ kind: 'none' })}
+          />
           <div className="relative mx-auto w-full max-w-[480px] rounded-t-3xl bg-white p-5 pb-6 shadow-xl sm:rounded-3xl">
             <h2 className="text-lg font-bold text-ink-900">Amount received from office</h2>
             <p className="mt-1.5 text-sm text-ink-500">
-              {dialog.order.orderNumber} · {dialog.order.restaurantName}
+              {amountDialogOrder.orderNumber} · {amountDialogOrder.restaurantName}
             </p>
             <p className="mt-1 text-xs text-ink-400">
-              Your duty is still open, so this amount counts as today's collected money.
+              Your duty is still open, so this amount counts as today's collected money. It is
+              filled with the restaurant amount. Change it only if the office paid a different amount.
             </p>
 
             <div className="mt-4">
@@ -377,7 +415,7 @@ export function PendingFromOfficeScreen() {
               <PrimaryButton
                 loading={updatingId !== null}
                 disabled={updatingId !== null}
-                onClick={() => settleSingle(dialog.order, 'OPEN')}
+                onClick={() => settleOpenDuty(amountDialogOrder)}
               >
                 Mark Settled
               </PrimaryButton>
@@ -400,7 +438,9 @@ export function PendingFromOfficeScreen() {
         description={`The office has paid you ${formatRsPlain(totalPending)} for all pending orders. Settled at restaurant amount. Settle individually to enter a different amount.`}
         confirmLabel={`Settle All (${pending.length})`}
         icon={<Check size={24} className="text-success-600" />}
-        onConfirm={settleBulk}
+        onConfirm={() => {
+          void settleBulk();
+        }}
         onCancel={() => setDialog({ kind: 'none' })}
       />
 
