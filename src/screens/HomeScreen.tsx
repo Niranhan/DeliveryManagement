@@ -8,15 +8,27 @@ import type { MonthlyReport } from '@/types';
 import { currentMonth, formatMonthLabel } from '@/utils/month';
 import { AppShell } from '@/components/layout/AppShell';
 import { StatCard } from '@/components/ui/StatCard';
+import { MarginStatCard } from '@/components/ui/MarginStatCard';
 import { OrderCard } from '@/components/OrderCard';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { ChevronRight, Plus, Calendar } from 'lucide-react';
 
 export function HomeScreen() {
   const navigate = useNavigate();
-  const { currentDuty, currentDutyOrders } = useAppData();
+  const { currentDuty, currentDutyOrders, orders } = useAppData();
   const stats = computeStats(currentDutyOrders);
   const activeOrders = currentDutyOrders.filter((o) => o.status === 'WAITING');
+
+  // Money the office still owes, across ALL days (not only today's duty),
+  // so it stays visible after the duty is closed.
+  const pendingOffice = orders.filter(
+    (o) =>
+      o.status === 'COMPLETED' &&
+      o.collectionMode === 'office' &&
+      o.officeSettlementStatus === 'pending',
+  );
+  const officePendingTotal = pendingOffice.reduce((sum, o) => sum + o.paidToRestaurant, 0);
+
   const today = new Date().toLocaleDateString('en-US', {
     weekday: 'long',
     month: 'long',
@@ -79,13 +91,28 @@ export function HomeScreen() {
         </div>
         <div className="grid grid-cols-2 gap-2.5">
           <StatCard label="Orders" value={String(stats.completedCount)} emphasis />
-          <StatCard label="Margin" value={formatRsPlain(stats.totalMargin)} tone="success" emphasis />
+          <MarginStatCard label="Margin" amount={stats.totalMargin} />
           <StatCard label="Paid" value={formatRsPlain(stats.totalPaid)} />
           <StatCard label="Collected" value={formatRsPlain(stats.totalCollected)} />
-          {stats.officeOwesMe > 0 && (
-            <div className="col-span-2">
-              <StatCard label="Office Owes Me" value={formatRsPlain(stats.officeOwesMe)} tone="warning" emphasis />
-            </div>
+          {officePendingTotal > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate('/office')}
+              className="no-tap col-span-2 flex w-full items-center justify-between rounded-2xl border border-warning-200 bg-warning-50 p-4 text-left shadow-card active:shadow-card-hover"
+            >
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-warning-700">
+                  Office Owes Me
+                </p>
+                <p className="mt-1 text-xl font-bold text-warning-700">
+                  {formatRsPlain(officePendingTotal)}
+                </p>
+                <p className="mt-0.5 text-xs text-warning-600">
+                  {pendingOffice.length} pending order{pendingOffice.length === 1 ? '' : 's'} · tap to settle
+                </p>
+              </div>
+              <ChevronRight size={18} className="text-warning-600" />
+            </button>
           )}
         </div>
       </div>
@@ -166,7 +193,7 @@ export function HomeScreen() {
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2.5">
               <StatCard label="Monthly Orders" value={String(monthlyReport.totalOrders)} />
-              <StatCard label="Delivery Margin" value={formatRsPlain(monthlyReport.deliveryMargin)} tone="success" />
+              <MarginStatCard label="Delivery Margin" amount={monthlyReport.deliveryMargin} />
             </div>
 
             <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
