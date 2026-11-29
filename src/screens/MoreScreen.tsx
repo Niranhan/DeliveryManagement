@@ -6,6 +6,7 @@ import { liabilityService } from '@/services/liabilityService';
 import { dutyService } from '@/services/dutyService';
 import { supabase } from '@/lib/supabase';
 import { todayIsoDate } from '@/utils/month';
+import { formatRsPlain } from '@/types';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
@@ -48,6 +49,16 @@ export function MoreScreen() {
   // "no active duty" state, not an error.
   const hasOpenDuty = currentDuty !== null && currentDuty.status === 'OPEN';
   const activeCount = currentDutyOrders.filter((o) => o.status === 'WAITING').length;
+
+    // Office-paid orders of this duty that the office has not paid yet. They
+  // stay outside today's collected money and move to Pending from Office.
+  const pendingOffice = currentDutyOrders.filter(
+    (o) =>
+      o.status === 'COMPLETED' &&
+      o.collectionMode === 'office' &&
+      o.officeSettlementStatus === 'pending',
+  );
+  const pendingOfficeTotal = pendingOffice.reduce((sum, o) => sum + o.paidToRestaurant, 0);
 
   const handleSignOut = async () => {
     await signOut();
@@ -304,10 +315,14 @@ export function MoreScreen() {
       </div>
 
       {/* Confirm Close Duty */}
-      <ConfirmDialog
+            <ConfirmDialog
         open={dialog === 'confirm'}
         title="Close Today's Duty?"
-        description="This will end your current work session. Your orders will be preserved in history. Your next duty will start automatically when you pick up your next order."
+        description={
+          pendingOffice.length > 0
+            ? `${pendingOffice.length} office-paid order${pendingOffice.length === 1 ? '' : 's'} (${formatRsPlain(pendingOfficeTotal)}) ${pendingOffice.length === 1 ? 'is' : 'are'} still pending from the office. If the office has already paid you, cancel and settle ${pendingOffice.length === 1 ? 'it' : 'them'} under Pending from Office first, so the money counts in today's collected. Otherwise ${pendingOffice.length === 1 ? 'it' : 'they'} will stay in Pending from Office and will not be part of today's collected money.`
+            : 'This will end your current work session. Your orders will be preserved in history. Your next duty will start automatically when you pick up your next order.'
+        }
         confirmLabel="Continue"
         variant="danger"
         icon={<Power size={24} className="text-warning-600" />}
