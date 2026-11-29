@@ -1,22 +1,16 @@
-interface StatCardProps {
-  label: string;
-  value: string;
-  tone?: 'default' | 'success' | 'warning' | 'danger';
-  emphasis?: boolean;
-}
+import { formatMargin } from '@/types';
+import { marginCls } from '@/utils/marginDisplay';
 
-const toneCls = {
-  default: 'text-ink-900',
-  success: 'text-success-600',
-  warning: 'text-warning-600',
-  danger: 'text-danger-600',
-};
-
-export function StatCard({ label, value, tone = 'default', emphasis = false }: StatCardProps) {
+// Same look as StatCard, but the number is red when negative
+// and green when positive.
+export function MarginStatCard({ label, amount }: { label: string; amount: number }) {
+  const box = amount < 0 ? 'border-danger-200 bg-danger-50' : 'border-ink-100 bg-white';
   return (
-    <div className="rounded-2xl border border-ink-100 bg-white p-3.5 shadow-card">
+    <div className={`rounded-2xl border p-3.5 shadow-card ${box}`}>
       <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">{label}</p>
-      <p className={`mt-1 font-bold ${emphasis ? 'text-xl' : 'text-lg'} ${toneCls[tone]}`}>{value}</p>
+      <p className={`mt-1 text-xl font-bold ${marginCls(amount)}`}>
+        {amount === 0 ? 'Rs. 0' : formatMargin(amount)}
+      </p>
     </div>
   );
 }
