@@ -6,6 +6,7 @@ import { formatRsPlain } from '@/types';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { OrderCard } from '@/components/OrderCard';
+import { MarginStatCard } from '@/components/ui/MarginStatCard';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { StatCard } from '@/components/ui/StatCard';
 import { ClipboardCheck } from 'lucide-react';
