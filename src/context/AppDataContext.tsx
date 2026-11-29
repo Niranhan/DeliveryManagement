@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Duty, Order, Restaurant } from '@/types';
 import type { CollectionMode } from '@/types';
-import { orderService, restaurantService, officeSettlementService } from '@/services/dataService';
+import { orderService, restaurantService } from '@/services/dataService';
 import { dutyService } from '@/services/dutyService';
 
 interface AppDataContextValue {
