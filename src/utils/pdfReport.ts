@@ -2,6 +2,10 @@ import type { Duty, Order, User, MonthlyReport } from '@/types';
 import { marginOf } from '@/types';
 import { formatMonthLabel } from '@/utils/month';
 
+const rs = (n: number): string => `Rs. ${n.toLocaleString('en-IN')}`;
+const marginText = (n: number): string =>
+  `${n < 0 ? '-' : '+'}Rs. ${Math.abs(n).toLocaleString('en-IN')}`;
+
 interface DutyReportData {
   duty: Duty;
   orders: Order[];
@@ -16,6 +20,13 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
   const margin = 15;
   const contentWidth = pageWidth - margin * 2;
   let y = 20;
+
+  // Negative margins are red, positive green, zero black.
+  const setMarginColor = (n: number) => {
+    if (n < 0) doc.setTextColor(200, 30, 30);
+    else if (n > 0) doc.setTextColor(22, 130, 60);
+    else doc.setTextColor(0, 0, 0);
+  };
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
@@ -52,25 +63,25 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
   y += 7;
 
   const completed = orders.filter((o) => o.status === 'COMPLETED');
+
+  // "Normal" money = orders with a collected amount (rider orders AND office
+  // orders the office paid before the duty closed). Office orders without a
+  // collected amount are tracked separately and never counted as a loss.
   let totalPaid = 0;
   let totalCollected = 0;
   let officePending = 0;
-  let officeSettled = 0;
+  let officeSettledLater = 0;
   let positiveCount = 0;
   let negativeCount = 0;
   for (const o of completed) {
-    totalPaid += o.paidToRestaurant;
-    if (o.collectionMode === 'office') {
-      if (o.officeSettlementStatus === 'settled') {
-        officeSettled += o.paidToRestaurant;
-      } else {
-        officePending += o.paidToRestaurant;
-      }
-    } else {
-      totalCollected += o.collectedFromCustomer ?? 0;
-      const m = marginOf(o);
-      if (m >= 0) positiveCount++;
+    if (o.collectedFromCustomer != null) {
+      totalPaid += o.paidToRestaurant;
+      totalCollected += o.collectedFromCustomer;
+      if (marginOf(o) >= 0) positiveCount++;
       else negativeCount++;
+    } else if (o.collectionMode === 'office') {
+      if (o.officeSettlementStatus === 'pending') officePending += o.paidToRestaurant;
+      else if (o.officeSettlementStatus === 'settled') officeSettledLater += o.paidToRestaurant;
     }
   }
   const totalMargin = totalCollected - totalPaid;
@@ -83,22 +94,25 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
 
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  const summaryLines: [string, string][] = [
-    ['Total Orders', String(orders.length)],
-    ['Completed Orders', String(completed.length)],
-    ['Total Paid to Restaurants', `Rs. ${totalPaid.toLocaleString('en-IN')}`],
-    ['Total Collected from Customers', `Rs. ${totalCollected.toLocaleString('en-IN')}`],
-    ['Total Delivery Margin', `Rs. ${totalMargin.toLocaleString('en-IN')}`],
-    ['Office Pending (owed to rider)', `Rs. ${officePending.toLocaleString('en-IN')}`],
-    ['Office Settled', `Rs. ${officeSettled.toLocaleString('en-IN')}`],
-    ['Positive-Margin Orders', String(positiveCount)],
-    ['Negative-Margin Orders', String(negativeCount)],
+  const summaryLines: { label: string; value: string; marginValue?: number }[] = [
+    { label: 'Total Orders', value: String(orders.length) },
+    { label: 'Completed Orders', value: String(completed.length) },
+    { label: 'Total Paid to Restaurants', value: rs(totalPaid) },
+    { label: 'Total Collected', value: rs(totalCollected) },
+    { label: 'Total Delivery Margin', value: marginText(totalMargin), marginValue: totalMargin },
+    { label: 'Office Pending (still owed to rider)', value: rs(officePending) },
+    { label: 'Office Settled After Close', value: rs(officeSettledLater) },
+    { label: 'Positive-Margin Orders', value: String(positiveCount) },
+    { label: 'Negative-Margin Orders', value: String(negativeCount) },
   ];
-  for (const [label, val] of summaryLines) {
-    doc.text(label, margin, y);
-    doc.text(val, pageWidth - margin, y, { align: 'right' });
+  for (const line of summaryLines) {
+    doc.setTextColor(0, 0, 0);
+    doc.text(line.label, margin, y);
+    if (line.marginValue !== undefined) setMarginColor(line.marginValue);
+    doc.text(line.value, pageWidth - margin, y, { align: 'right' });
     y += 5;
   }
+  doc.setTextColor(0, 0, 0);
   y += 4;
 
   doc.setFont('helvetica', 'bold');
@@ -130,30 +144,62 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
       doc.addPage();
       y = 20;
     }
-    const m = marginOf(o);
     const isOffice = o.collectionMode === 'office';
+    const hasAmount = o.collectedFromCustomer != null;
+    const nameMax = isOffice ? 18 : 24;
+    const name =
+      o.restaurantName.length > nameMax
+        ? o.restaurantName.slice(0, nameMax - 2) + '..'
+        : o.restaurantName;
+
+    let marginCell: string;
+    let marginValue: number | null = null;
+    if (hasAmount) {
+      marginValue = marginOf(o);
+      marginCell = marginText(marginValue);
+    } else if (o.officeSettlementStatus === 'pending') {
+      marginCell = `Owes ${o.paidToRestaurant.toLocaleString('en-IN')}`;
+    } else {
+      marginCell = 'Later';
+    }
+
     const row = [
       o.orderNumber,
-      (isOffice ? '[Office] ' : '') +
-        (o.restaurantName.length > 22 ? o.restaurantName.slice(0, 20) + '..' : o.restaurantName),
-      `Rs. ${o.paidToRestaurant.toLocaleString('en-IN')}`,
-      isOffice
-        ? 'Office'
-        : `Rs. ${(o.collectedFromCustomer ?? 0).toLocaleString('en-IN')}`,
-      isOffice
-        ? o.officeSettlementStatus === 'settled'
-          ? 'Settled'
-          : `Owes ${o.paidToRestaurant.toLocaleString('en-IN')}`
-        : `${m >= 0 ? '+' : '-'}Rs. ${Math.abs(m).toLocaleString('en-IN')}`,
+      (isOffice ? '[Office] ' : '') + name,
+      rs(o.paidToRestaurant),
+      hasAmount ? rs(o.collectedFromCustomer as number) : 'Office',
+      marginCell,
     ];
-    doc.setTextColor(0, 0, 0);
     for (let i = 0; i < row.length; i++) {
+      if (i === 4 && marginValue !== null) setMarginColor(marginValue);
+      else doc.setTextColor(0, 0, 0);
       doc.text(row[i], colX[i] + 1.5, y, { align: i >= 2 ? 'right' : 'left' });
     }
+    doc.setTextColor(0, 0, 0);
     y += 5;
     doc.setDrawColor(240, 240, 240);
     doc.line(margin, y - 1, pageWidth - margin, y - 1);
   }
+
+  // Legend so the rider (or anyone reading) understands the office rows.
+  y += 3;
+  if (y > pageHeight - 25) {
+    doc.addPage();
+    y = 20;
+  }
+  doc.setFontSize(8);
+  doc.setTextColor(120, 120, 120);
+  doc.text(
+    '[Office] = customer paid the office. A Collected amount means the office paid you before the duty closed.',
+    margin,
+    y,
+  );
+  y += 4;
+  doc.text(
+    'Owes = still pending from the office. Later = settled by the office after the duty closed.',
+    margin,
+    y,
+  );
 
   doc.setFontSize(8);
   doc.setTextColor(150, 150, 150);
@@ -174,6 +220,12 @@ export async function generateMonthlyReportPdf({ report, user }: MonthlyReportDa
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 15;
   let y = 20;
+
+  const setMarginColor = (n: number) => {
+    if (n < 0) doc.setTextColor(200, 30, 30);
+    else if (n > 0) doc.setTextColor(22, 130, 60);
+    else doc.setTextColor(0, 0, 0);
+  };
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
@@ -205,18 +257,27 @@ export async function generateMonthlyReportPdf({ report, user }: MonthlyReportDa
 
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  const deliveryLines: [string, string][] = [
-    ['Total Orders', String(report.totalOrders)],
-    ['Completed Orders', String(report.completedOrders)],
-    ['Total Paid to Restaurants', `Rs. ${report.totalPaid.toLocaleString('en-IN')}`],
-    ['Total Collected from Customers', `Rs. ${report.totalCollected.toLocaleString('en-IN')}`],
-    ['Delivery Margin', `Rs. ${report.deliveryMargin.toLocaleString('en-IN')}`],
+  const deliveryLines: { label: string; value: string; marginValue?: number }[] = [
+    { label: 'Total Orders', value: String(report.totalOrders) },
+    { label: 'Completed Orders', value: String(report.completedOrders) },
+    { label: 'Total Paid to Restaurants', value: rs(report.totalPaid) },
+    { label: 'Total Collected from Customers', value: rs(report.totalCollected) },
+    { label: 'Delivery Margin', value: marginText(report.deliveryMargin), marginValue: report.deliveryMargin },
   ];
-  for (const [label, val] of deliveryLines) {
-    doc.text(label, margin, y);
-    doc.text(val, pageWidth - margin, y, { align: 'right' });
+  if (report.officeOrders > 0) {
+    deliveryLines.push(
+      { label: 'Office Pending (still owed to rider)', value: rs(report.officePending) },
+      { label: 'Office Settled After Close', value: rs(report.officeSettled) },
+    );
+  }
+  for (const line of deliveryLines) {
+    doc.setTextColor(0, 0, 0);
+    doc.text(line.label, margin, y);
+    if (line.marginValue !== undefined) setMarginColor(line.marginValue);
+    doc.text(line.value, pageWidth - margin, y, { align: 'right' });
     y += 5;
   }
+  doc.setTextColor(0, 0, 0);
   y += 4;
 
   doc.setFont('helvetica', 'bold');
@@ -227,9 +288,9 @@ export async function generateMonthlyReportPdf({ report, user }: MonthlyReportDa
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   const salaryLines: [string, string][] = [
-    ['Monthly Salary', report.salary != null ? `Rs. ${report.salary.toLocaleString('en-IN')}` : 'Not set'],
-    ['Salary Advances', `Rs. ${report.totalAdvances.toLocaleString('en-IN')}`],
-    ['Company Money Used', `Rs. ${report.totalLiabilities.toLocaleString('en-IN')}`],
+    ['Monthly Salary', report.salary != null ? rs(report.salary) : 'Not set'],
+    ['Salary Advances', rs(report.totalAdvances)],
+    ['Company Money Used', rs(report.totalLiabilities)],
   ];
   for (const [label, val] of salaryLines) {
     doc.text(label, margin, y);
@@ -244,9 +305,9 @@ export async function generateMonthlyReportPdf({ report, user }: MonthlyReportDa
   doc.setFont('helvetica', 'bold');
   const settlement = report.salary != null ? report.salary - report.totalAdvances - report.totalLiabilities : 0;
   if (settlement < 0) {
-    doc.text(`Rs. ${Math.abs(settlement).toLocaleString('en-IN')} payable to company`, margin, y);
+    doc.text(`${rs(Math.abs(settlement))} payable to company`, margin, y);
   } else {
-    doc.text(`Amount to Receive: Rs. ${settlement.toLocaleString('en-IN')}`, margin, y);
+    doc.text(`Amount to Receive: ${rs(settlement)}`, margin, y);
   }
 
   doc.setFontSize(8);
