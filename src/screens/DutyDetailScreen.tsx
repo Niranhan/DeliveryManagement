@@ -4,11 +4,13 @@ import { supabase } from '@/lib/supabase';
 import { requireUserId } from '@/lib/auth';
 import type { Duty, Order } from '@/types';
 import { formatRsPlain } from '@/types';
+import { computeStats } from '@/utils/stats';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { OrderCard } from '@/components/OrderCard';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { StatCard } from '@/components/ui/StatCard';
+import { MarginStatCard } from '@/components/ui/MarginStatCard';
 import { ClipboardList } from 'lucide-react';
 
 interface DbDuty {
@@ -33,6 +35,7 @@ interface DbOrder {
   collection_mode: string | null;
   office_settlement_status: string | null;
   settled_at: string | null;
+  settled_in_duty: boolean | null;
   created_at: string;
   completed_at: string | null;
   duty_id: string;
@@ -102,26 +105,29 @@ export function DutyDetailScreen() {
           ]),
         );
 
-        const mapped = (ordersRes.data as DbOrder[]).map((row) => ({
-          id: row.id,
-          orderNumber: row.order_number,
-          restaurantId: row.restaurant_id,
-          restaurantName: restaurantNames.get(row.restaurant_id) ?? 'Unknown Restaurant',
-          customerReference: row.customer_reference,
-          paidToRestaurant: Number(row.paid_to_restaurant),
-          collectedFromCustomer:
-            row.collected_from_customer == null ? null : Number(row.collected_from_customer),
-          status: row.status,
-          collectionMode: row.collection_mode === 'office' ? ('office' as const) : ('rider' as const),
-          officeSettlementStatus:
-            row.office_settlement_status === 'pending' || row.office_settlement_status === 'settled'
-              ? (row.office_settlement_status as 'pending' | 'settled')
-              : null,
-          settledAt: row.settled_at,
-          createdAt: row.created_at,
-          completedAt: row.completed_at,
-          dutyId: row.duty_id,
-        }));
+        const mapped = (ordersRes.data as DbOrder[]).map(
+          (row): Order => ({
+            id: row.id,
+            orderNumber: row.order_number,
+            restaurantId: row.restaurant_id,
+            restaurantName: restaurantNames.get(row.restaurant_id) ?? 'Unknown Restaurant',
+            customerReference: row.customer_reference,
+            paidToRestaurant: Number(row.paid_to_restaurant),
+            collectedFromCustomer:
+              row.collected_from_customer == null ? null : Number(row.collected_from_customer),
+            status: row.status,
+            collectionMode: row.collection_mode === 'office' ? 'office' : 'rider',
+            officeSettlementStatus:
+              row.office_settlement_status === 'pending' || row.office_settlement_status === 'settled'
+                ? row.office_settlement_status
+                : null,
+            settledAt: row.settled_at,
+            settledInDuty: row.settled_in_duty === true,
+            createdAt: row.created_at,
+            completedAt: row.completed_at,
+            dutyId: row.duty_id,
+          }),
+        );
 
         setOrders(mapped);
       } catch (err) {
@@ -138,18 +144,8 @@ export function DutyDetailScreen() {
     };
   }, [id]);
 
-  const completed = orders.filter((o) => o.status === 'COMPLETED');
-  const paid = completed.reduce((s, o) => s + o.paidToRestaurant, 0);
-  const collected = completed.reduce(
-    (s, o) => s + (o.collectionMode === 'office' ? 0 : (o.collectedFromCustomer ?? 0)),
-    0,
-  );
-  const margin = collected - paid;
-  const officeOwesMe = completed.reduce(
-    (s, o) =>
-      s + (o.collectionMode === 'office' && o.officeSettlementStatus !== 'settled' ? o.paidToRestaurant : 0),
-    0,
-  );
+  // Same calculation as Home and Daily Summary, so every screen agrees.
+  const stats = computeStats(orders);
 
   return (
     <AppShell showNav={false}>
@@ -185,18 +181,20 @@ export function DutyDetailScreen() {
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
-              <StatCard label="Paid" value={formatRsPlain(paid)} />
-              <StatCard label="Collected" value={formatRsPlain(collected)} />
-              <StatCard
-                label="Margin"
-                value={formatRsPlain(margin)}
-                tone={margin >= 0 ? 'success' : undefined}
-                emphasis
-              />
-              {officeOwesMe > 0 && (
-                <div className="col-span-3">
-                  <StatCard label="Office Owes Me" value={formatRsPlain(officeOwesMe)} tone="warning" emphasis />
+            <div className="grid grid-cols-2 gap-2.5">
+              <StatCard label="Paid" value={formatRsPlain(stats.totalPaid)} />
+              <StatCard label="Collected" value={formatRsPlain(stats.totalCollected)} />
+              <div className="col-span-2">
+                <MarginStatCard label="Margin" amount={stats.totalMargin} />
+              </div>
+              {stats.officeOwesMe > 0 && (
+                <div className="col-span-2">
+                  <StatCard
+                    label="Office Owes Me (still pending)"
+                    value={formatRsPlain(stats.officeOwesMe)}
+                    tone="warning"
+                    emphasis
+                  />
                 </div>
               )}
             </div>
