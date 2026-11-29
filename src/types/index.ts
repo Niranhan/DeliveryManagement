@@ -31,6 +31,7 @@ export interface Order {
   collectionMode: CollectionMode;
   officeSettlementStatus: OfficeSettlementStatus | null;
   settledAt: string | null;
+  settledInDuty: boolean;
   createdAt: string;
   completedAt: string | null;
   dutyId: string;
@@ -104,13 +105,41 @@ export interface MonthlyReport {
 }
 
 export const marginOf = (
-  order: Pick<Order, 'collectedFromCustomer' | 'paidToRestaurant' | 'collectionMode'>,
+  order: Pick<Order, 'collectedFromCustomer' | 'paidToRestaurant'>,
 ): number => {
-  // Office-collected orders are never a margin loss: the customer paid the
-  // office directly and the paid amount becomes a receivable instead.
-  if (order.collectionMode === 'office') return 0;
   if (order.collectedFromCustomer == null) return 0;
   return order.collectedFromCustomer - order.paidToRestaurant;
+};
+
+// An office order counts as normal collected money only when the office
+// settlement wrote a collected amount (settled while the duty was open).
+export const isOfficeCollected = (
+  order: Pick<Order, 'collectedFromCustomer'>,
+): boolean => order.collectedFromCustomer != null;
+
+// Office orders settled after close carry no collected amount — they are
+// excluded from margin math and shown as "settled later".
+export const isOfficeSettledLater = (
+  order: Pick<Order, 'collectionMode' | 'officeSettlementStatus' | 'settledInDuty'>,
+): boolean =>
+  order.collectionMode === 'office' &&
+  order.officeSettlementStatus === 'settled' &&
+  !order.settledInDuty;
+
+export type OfficeBadgeState =
+  | 'pending'
+  | 'settled'
+  | 'settled-later';
+
+export const officeBadgeOf = (
+  order: Pick<Order, 'collectionMode' | 'officeSettlementStatus' | 'settledInDuty'>,
+): OfficeBadgeState | null => {
+  if (order.collectionMode !== 'office') return null;
+  if (order.officeSettlementStatus === 'pending') return 'pending';
+  if (order.officeSettlementStatus === 'settled') {
+    return order.settledInDuty ? 'settled' : 'settled-later';
+  }
+  return null;
 };
 
 export const isOfficeOrder = (order: Pick<Order, 'collectionMode'>): boolean =>

@@ -1,4 +1,4 @@
-import type { CollectionMode, OfficeSettlementStatus, Order, Restaurant } from '@/types';
+import type { CollectionMode, Order, Restaurant } from '@/types';
 import { supabase } from '@/lib/supabase';
 import { requireUserId } from '@/lib/auth';
 
@@ -22,6 +22,7 @@ interface DbOrder {
   collection_mode: string | null;
   office_settlement_status: string | null;
   settled_at: string | null;
+  settled_in_duty: boolean | null;
   created_at: string;
   completed_at: string | null;
   duty_id: string;
@@ -54,6 +55,7 @@ function mapOrder(row: DbOrder, restaurantName: string): Order {
         ? row.office_settlement_status
         : null,
     settledAt: row.settled_at,
+    settledInDuty: row.settled_in_duty === true,
     createdAt: row.created_at,
     completedAt: row.completed_at,
     dutyId: row.duty_id,
@@ -279,26 +281,114 @@ export const orderService = {
     );
   },
 
-  // Only these two fields change, so this works even when the duty is
-  // closed — the database rejects any other edit on a closed-duty order.
-  async setOfficeSettlement(
-    id: string,
-    officeSettlementStatus: OfficeSettlementStatus,
-  ): Promise<boolean> {
+  // Re-reads the order's duty status fresh from the database right before
+  // settling — cached duty state may be stale (another tab may have closed it).
+  async getDutyStatusForOrder(id: string): Promise<'OPEN' | 'CLOSED' | null> {
+    const userId = await requireUserId();
+    const { data, error } = await supabase
+      .from('orders')
+      .select('duty_id, duties:status')
+      .eq('id', id)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    const duty = (data as unknown as { duties: { status: 'OPEN' | 'CLOSED' } | null }).duties;
+    return duty?.status ?? null;
+  },
+
+  // Settled while duty is OPEN: writes the received amount so the order
+  // counts as normally collected money for that day.
+  async settleOfficeOrderInDuty(id: string, amountReceived: number): Promise<boolean> {
     const userId = await requireUserId();
     const { data, error } = await supabase
       .from('orders')
       .update({
-        office_settlement_status: officeSettlementStatus,
-        settled_at: officeSettlementStatus === 'settled' ? new Date().toISOString() : null,
+        office_settlement_status: 'settled',
+        settled_at: new Date().toISOString(),
+        collected_from_customer: amountReceived,
       })
       .eq('id', id)
       .eq('user_id', userId)
       .eq('collection_mode', 'office')
+      .eq('office_settlement_status', 'pending')
       .select('id');
 
     if (error) throw error;
     return (data?.length ?? 0) > 0;
+  },
+
+  // Settled while duty is CLOSED: only the settlement fields change. No
+  // collected amount is written, so the order stays outside that day's
+  // collected totals.
+  async settleOfficeOrderAfterClose(id: string): Promise<boolean> {
+    const userId = await requireUserId();
+    const { data, error } = await supabase
+      .from('orders')
+      .update({
+        office_settlement_status: 'settled',
+        settled_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .eq('user_id', userId)
+      .eq('collection_mode', 'office')
+      .eq('office_settlement_status', 'pending')
+      .select('id');
+
+    if (error) throw error;
+    return (data?.length ?? 0) > 0;
+  },
+
+  // Undo rules:
+  // - settled_in_duty + OPEN duty   -> status, settled_at AND collected null
+  // - settled_in_duty + CLOSED duty -> locked, returns 'locked'
+  // - settled after close           -> only status + settled_at
+  async undoOfficeSettlement(
+    id: string,
+  ): Promise<'done' | 'locked' | 'not-found'> {
+    const userId = await requireUserId();
+
+    const { data: orderRow, error: orderErr } = await supabase
+      .from('orders')
+      .select('duty_id, settled_in_duty')
+      .eq('id', id)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (orderErr) throw orderErr;
+    if (!orderRow) return 'not-found';
+
+    const row = orderRow as { duty_id: string; settled_in_duty: boolean | null };
+    const settledInDuty = row.settled_in_duty === true;
+
+    const { data: dutyRow, error: dutyErr } = await supabase
+      .from('duties')
+      .select('status')
+      .eq('id', row.duty_id)
+      .maybeSingle();
+    if (dutyErr) throw dutyErr;
+    const dutyStatus = (dutyRow as { status: 'OPEN' | 'CLOSED' } | null)?.status ?? null;
+
+    if (settledInDuty && dutyStatus === 'CLOSED') return 'locked';
+
+    const payload: Record<string, unknown> = {
+      office_settlement_status: 'pending',
+      settled_at: null,
+    };
+    if (settledInDuty && dutyStatus === 'OPEN') {
+      payload.collected_from_customer = null;
+    }
+
+    const { data, error } = await supabase
+      .from('orders')
+      .update(payload)
+      .eq('id', id)
+      .eq('user_id', userId)
+      .eq('collection_mode', 'office')
+      .eq('office_settlement_status', 'settled')
+      .select('id');
+
+    if (error) throw error;
+    return (data?.length ?? 0) > 0 ? 'done' : 'not-found';
   },
 
   /**
