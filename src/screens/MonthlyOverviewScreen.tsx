@@ -5,6 +5,7 @@ import type { MonthlyReport } from '@/types';
 import { formatRsPlain } from '@/types';
 import { currentMonth } from '@/utils/month';
 import { AppShell } from '@/components/layout/AppShell';
+import { MarginStatCard } from '@/components/ui/MarginStatCard';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { MonthSelector } from '@/components/ui/MonthSelector';
 import { StatCard } from '@/components/ui/StatCard';
@@ -71,7 +72,7 @@ export function MonthlyOverviewScreen() {
                 <StatCard label="Collected" value={formatRsPlain(report.totalCollected)} />
               </div>
               <div className="mt-2.5">
-                <StatCard label="Delivery Margin" value={formatRsPlain(report.deliveryMargin)} tone="success" emphasis />
+                <MarginStatCard label="Delivery Margin" amount={report.deliveryMargin} />
               </div>
               {(report.officeOrders > 0 || report.officePending > 0 || report.officeSettled > 0) && (
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5">
