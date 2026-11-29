@@ -21,17 +21,20 @@ export function computeStats(orders: Order[]): DayStats {
   for (const o of orders) {
     if (o.status === 'WAITING') {
       activeCount++;
-      totalPaid += o.paidToRestaurant;
+      // A waiting order marked as office payment is not money the rider
+      // will collect from the customer, so keep it out of paid and margin.
+      if (o.collectionMode !== 'office') totalPaid += o.paidToRestaurant;
     } else if (o.status === 'COMPLETED') {
       completedCount++;
-      totalPaid += o.paidToRestaurant;
-      // Amount-based: any completed order with a collected amount counts as
-      // collected money — rider orders AND office orders settled before close.
       if (o.collectedFromCustomer != null) {
+        // Normal money: rider orders AND office orders settled before close.
+        totalPaid += o.paidToRestaurant;
         totalCollected += o.collectedFromCustomer;
       } else if (o.collectionMode === 'office' && o.officeSettlementStatus === 'pending') {
+        // The office owes this back. Shown separately, never as a loss.
         officeOwesMe += o.paidToRestaurant;
       }
+      // Office orders settled after close are ignored here on purpose.
     }
   }
 
@@ -71,16 +74,13 @@ export function computeRestaurantBreakdown(orders: Order[]): RestaurantBreakdown
       };
       map.set(o.restaurantId, row);
     }
+    row.orderCount++;
+    // Only orders with a collected amount add money and margin, so
+    // paid - collected always equals margin in this table.
     if (o.collectedFromCustomer != null) {
-      row.orderCount++;
       row.paid += o.paidToRestaurant;
       row.collected += o.collectedFromCustomer;
       row.margin += marginOf(o);
-    } else {
-      // No collected amount (pending office, settled after close) — counts
-      // toward paid but contributes no cash and no margin for this row.
-      row.orderCount++;
-      row.paid += o.paidToRestaurant;
     }
   }
   return Array.from(map.values()).sort((a, b) => b.margin - a.margin);
