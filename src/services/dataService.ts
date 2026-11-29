@@ -287,18 +287,27 @@ export const orderService = {
 
   // Re-reads the order's duty status fresh from the database right before
   // settling — cached duty state may be stale (another tab may have closed it).
-  async getDutyStatusForOrder(id: string): Promise<'OPEN' | 'CLOSED' | null> {
+    async getDutyStatusForOrder(id: string): Promise<'OPEN' | 'CLOSED' | null> {
     const userId = await requireUserId();
-    const { data, error } = await supabase
+
+    const { data: orderRow, error: orderErr } = await supabase
       .from('orders')
-      .select('duty_id, duties:status')
+      .select('duty_id')
       .eq('id', id)
       .eq('user_id', userId)
       .maybeSingle();
-    if (error) throw error;
-    if (!data) return null;
-    const duty = (data as unknown as { duties: { status: 'OPEN' | 'CLOSED' } | null }).duties;
-    return duty?.status ?? null;
+    if (orderErr) throw orderErr;
+    if (!orderRow) return null;
+
+    const { data: dutyRow, error: dutyErr } = await supabase
+      .from('duties')
+      .select('status')
+      .eq('id', (orderRow as { duty_id: string }).duty_id)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (dutyErr) throw dutyErr;
+
+    return (dutyRow as { status: 'OPEN' | 'CLOSED' } | null)?.status ?? null;
   },
 
   // Settled while duty is OPEN: writes the received amount so the order
