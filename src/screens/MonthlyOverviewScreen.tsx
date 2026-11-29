@@ -5,10 +5,10 @@ import type { MonthlyReport } from '@/types';
 import { formatRsPlain } from '@/types';
 import { currentMonth } from '@/utils/month';
 import { AppShell } from '@/components/layout/AppShell';
-import { MarginStatCard } from '@/components/ui/MarginStatCard';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { MonthSelector } from '@/components/ui/MonthSelector';
 import { StatCard } from '@/components/ui/StatCard';
+import { MarginStatCard } from '@/components/ui/MarginStatCard';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { TrendingUp, Wallet, ArrowDownCircle, AlertCircle } from 'lucide-react';
 
@@ -74,7 +74,7 @@ export function MonthlyOverviewScreen() {
               <div className="mt-2.5">
                 <MarginStatCard label="Delivery Margin" amount={report.deliveryMargin} />
               </div>
-                           {(report.officeOrders > 0 || report.officePending > 0 || report.officeSettled > 0) && (
+              {(report.officeOrders > 0 || report.officePending > 0 || report.officeSettled > 0) && (
                 <div className="mt-2.5">
                   <div className="grid grid-cols-2 gap-2.5">
                     <StatCard
@@ -94,6 +94,7 @@ export function MonthlyOverviewScreen() {
                   </p>
                 </div>
               )}
+            </div>
 
             <div>
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">Salary Settlement</h2>
