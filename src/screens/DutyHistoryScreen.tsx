@@ -3,16 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import { dutyService } from '@/services/dutyService';
 import { orderService } from '@/services/dataService';
 import type { Duty, Order } from '@/types';
-import { formatRsPlain } from '@/types';
+import { formatRsPlain, formatMargin } from '@/types';
+import { computeStats } from '@/utils/stats';
+import { marginCls } from '@/utils/marginDisplay';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { generateDutyReportPdf } from '@/utils/pdfReport';
 import { History as HistoryIcon, FileText, Download } from 'lucide-react';
-
-// Hoisted so we don't reconstruct on every render or per-duty iteration.
-const inrFormatter = new Intl.NumberFormat('en-IN');
 
 export function DutyHistoryScreen() {
   const navigate = useNavigate();
@@ -99,21 +98,8 @@ export function DutyHistoryScreen() {
           <div className="space-y-3">
             {duties.map((duty) => {
               const orders = ordersByDuty.get(duty.id) ?? [];
-              const completed = orders.filter((o) => o.status === 'COMPLETED');
-              const paid = completed.reduce((s, o) => s + o.paidToRestaurant, 0);
-              const collected = completed.reduce(
-                (s, o) => s + (o.collectionMode === 'office' ? 0 : (o.collectedFromCustomer ?? 0)),
-                0,
-              );
-              const margin = collected - paid;
-              const officeOwesMe = completed.reduce(
-                (s, o) =>
-                  s +
-                  (o.collectionMode === 'office' && o.officeSettlementStatus !== 'settled'
-                    ? o.paidToRestaurant
-                    : 0),
-                0,
-              );
+              // Same calculation as Home and Daily Summary.
+              const stats = computeStats(orders);
               const rowDownloadError =
                 downloadError && downloadError.dutyId === duty.id ? downloadError.message : null;
 
@@ -132,7 +118,7 @@ export function DutyHistoryScreen() {
                         })}
                       </p>
                       <p className="mt-0.5 text-xs text-ink-400">
-                        {completed.length} orders · Closed at{' '}
+                        {stats.completedCount} orders · Closed at{' '}
                         {duty.closedAt
                           ? new Date(duty.closedAt).toLocaleTimeString('en-US', {
                               hour: 'numeric',
@@ -147,31 +133,29 @@ export function DutyHistoryScreen() {
                   <div className="mt-3 grid grid-cols-3 gap-2 border-t border-ink-100 pt-3">
                     <div>
                       <p className="text-[11px] uppercase tracking-wide text-ink-400">Paid</p>
-                      <p className="text-sm font-semibold text-ink-700">{formatRsPlain(paid)}</p>
+                      <p className="text-sm font-semibold text-ink-700">{formatRsPlain(stats.totalPaid)}</p>
                     </div>
                     <div>
                       <p className="text-[11px] uppercase tracking-wide text-ink-400">Collected</p>
                       <p className="text-sm font-semibold text-ink-700">
-                        {formatRsPlain(collected)}
+                        {formatRsPlain(stats.totalCollected)}
                       </p>
                     </div>
                     <div>
                       <p className="text-[11px] uppercase tracking-wide text-ink-400">Margin</p>
-                      <p
-                        className={`text-sm font-bold ${
-                          margin >= 0 ? 'text-success-600' : 'text-danger-600'
-                        }`}
-                      >
-                        {margin >= 0 ? '+' : '-'}Rs. {inrFormatter.format(Math.abs(margin))}
+                      <p className={`text-sm font-bold ${marginCls(stats.totalMargin)}`}>
+                        {formatMargin(stats.totalMargin)}
                       </p>
                     </div>
                   </div>
-                  {officeOwesMe > 0 && (
+                  {stats.officeOwesMe > 0 && (
                     <div className="mt-2 flex items-center justify-between rounded-xl bg-warning-50 px-3 py-2">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-warning-700">
                         Office Owes Me
                       </p>
-                      <p className="text-sm font-bold text-warning-700">{formatRsPlain(officeOwesMe)}</p>
+                      <p className="text-sm font-bold text-warning-700">
+                        {formatRsPlain(stats.officeOwesMe)}
+                      </p>
                     </div>
                   )}
 
