@@ -158,3 +158,8 @@ export const formatMargin = (amount: number): string => {
   const abs = Math.abs(amount);
   return `${sign}Rs. ${abs.toLocaleString('en-IN')}`;
 };
+
+export type MarginTone = 'negative' | 'positive' | 'zero';
+
+export const marginTone = (amount: number): MarginTone =>
+  amount < 0 ? 'negative' : amount > 0 ? 'positive' : 'zero';
