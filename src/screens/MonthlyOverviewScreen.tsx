@@ -74,17 +74,26 @@ export function MonthlyOverviewScreen() {
               <div className="mt-2.5">
                 <MarginStatCard label="Delivery Margin" amount={report.deliveryMargin} />
               </div>
-              {(report.officeOrders > 0 || report.officePending > 0 || report.officeSettled > 0) && (
-                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-                  <StatCard
-                    label="Office Pending"
-                    value={formatRsPlain(report.officePending)}
-                    tone={report.officePending > 0 ? 'warning' : 'default'}
-                  />
-                  <StatCard label="Office Settled" value={formatRsPlain(report.officeSettled)} tone="success" />
+                           {(report.officeOrders > 0 || report.officePending > 0 || report.officeSettled > 0) && (
+                <div className="mt-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <StatCard
+                      label="Office Pending"
+                      value={formatRsPlain(report.officePending)}
+                      tone={report.officePending > 0 ? 'warning' : 'default'}
+                    />
+                    <StatCard
+                      label="Office Settled Later"
+                      value={formatRsPlain(report.officeSettled)}
+                      tone="success"
+                    />
+                  </div>
+                  <p className="mt-1.5 text-xs text-ink-400">
+                    Office orders settled before the duty closed are already counted in Paid, Collected and
+                    Margin above.
+                  </p>
                 </div>
               )}
-            </div>
 
             <div>
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">Salary Settlement</h2>
