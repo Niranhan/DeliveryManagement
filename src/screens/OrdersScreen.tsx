@@ -54,6 +54,11 @@ export function OrdersScreen() {
         <div className="mt-2.5">
           <StatCard label="Total Margin" value={formatRsPlain(stats.totalMargin)} tone="success" emphasis />
         </div>
+        {stats.officeOwesMe > 0 && (
+          <div className="mt-2.5">
+            <StatCard label="Office Owes Me" value={formatRsPlain(stats.officeOwesMe)} tone="warning" emphasis />
+          </div>
+        )}
       </div>
 
       <div className="page-pad mt-5 pb-6">

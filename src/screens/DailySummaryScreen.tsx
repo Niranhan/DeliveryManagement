@@ -22,6 +22,11 @@ export function DailySummaryScreen() {
             <StatCard label="Total Margin" value={formatRsPlain(stats.totalMargin)} tone="success" emphasis />
             <StatCard label="Paid to Restaurants" value={formatRsPlain(stats.totalPaid)} />
             <StatCard label="Collected from Customers" value={formatRsPlain(stats.totalCollected)} />
+            {stats.officeOwesMe > 0 && (
+              <div className="col-span-2">
+                <StatCard label="Office Owes Me" value={formatRsPlain(stats.officeOwesMe)} tone="warning" emphasis />
+              </div>
+            )}
           </div>
         </div>
 

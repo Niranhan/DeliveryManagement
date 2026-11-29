@@ -102,10 +102,18 @@ export function DutyHistoryScreen() {
               const completed = orders.filter((o) => o.status === 'COMPLETED');
               const paid = completed.reduce((s, o) => s + o.paidToRestaurant, 0);
               const collected = completed.reduce(
-                (s, o) => s + (o.collectedFromCustomer ?? 0),
+                (s, o) => s + (o.collectionMode === 'office' ? 0 : (o.collectedFromCustomer ?? 0)),
                 0,
               );
               const margin = collected - paid;
+              const officeOwesMe = completed.reduce(
+                (s, o) =>
+                  s +
+                  (o.collectionMode === 'office' && o.officeSettlementStatus !== 'settled'
+                    ? o.paidToRestaurant
+                    : 0),
+                0,
+              );
               const rowDownloadError =
                 downloadError && downloadError.dutyId === duty.id ? downloadError.message : null;
 
@@ -158,6 +166,14 @@ export function DutyHistoryScreen() {
                       </p>
                     </div>
                   </div>
+                  {officeOwesMe > 0 && (
+                    <div className="mt-2 flex items-center justify-between rounded-xl bg-warning-50 px-3 py-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-warning-700">
+                        Office Owes Me
+                      </p>
+                      <p className="text-sm font-bold text-warning-700">{formatRsPlain(officeOwesMe)}</p>
+                    </div>
+                  )}
 
                   <div className="mt-3 flex gap-2">
                     <PrimaryButton

@@ -21,6 +21,7 @@ import {
   Wallet,
   ArrowDownCircle,
   AlertCircle,
+  Building2,
 } from 'lucide-react';
 
 type DialogState =
@@ -195,6 +196,22 @@ export function MoreScreen() {
               <div className="text-left">
                 <p className="text-sm font-semibold text-ink-900">Monthly Overview</p>
                 <p className="text-xs text-ink-400">Monthly report and settlement</p>
+              </div>
+            </div>
+            <ChevronRight size={18} className="text-ink-300" />
+          </button>
+
+          <button
+            onClick={() => navigate('/office')}
+            className="no-tap flex w-full items-center justify-between rounded-2xl border border-ink-100 bg-white p-4 shadow-card active:shadow-card-hover"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-warning-100 text-warning-600">
+                <Building2 size={20} />
+              </div>
+              <div className="text-left">
+                <p className="text-sm font-semibold text-ink-900">Pending from Office</p>
+                <p className="text-xs text-ink-400">Money the office owes you</p>
               </div>
             </div>
             <ChevronRight size={18} className="text-ink-300" />

@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppData } from '@/context/AppDataContext';
-import type { Restaurant } from '@/types';
+import type { CollectionMode, Restaurant } from '@/types';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { RestaurantSelector } from '@/components/RestaurantSelector';
 import { AmountInput } from '@/components/ui/AmountInput';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
-import { Check } from 'lucide-react';
+import { Check, Bike, Building2 } from 'lucide-react';
 
 export function AddOrderScreen() {
   const navigate = useNavigate();
@@ -28,6 +28,7 @@ export function AddOrderScreen() {
   const [selected, setSelected] = useState<Restaurant | null>(null);
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
+  const [collectionMode, setCollectionMode] = useState<CollectionMode>('rider');
   const [errors, setErrors] = useState<{ amount?: string; restaurant?: string }>({});
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export function AddOrderScreen() {
         restaurantName: selected!.name,
         paidToRestaurant: amt,
         customerReference: reference.trim(),
+        collectionMode,
       });
       setSuccess(true);
       // Short pause so the confirmation screen is perceptible; the write
@@ -96,6 +98,38 @@ export function AddOrderScreen() {
             onSelect={setSelected}
           />
           {errors.restaurant && <p className="mt-1.5 text-xs text-danger-600">{errors.restaurant}</p>}
+        </section>
+
+        <section>
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">Payment Collection</h2>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { value: 'rider' as CollectionMode, label: 'I Collect', sub: 'From customer', Icon: Bike },
+                { value: 'office' as CollectionMode, label: 'Paid to Office', sub: 'Office collects', Icon: Building2 },
+              ]
+            ).map(({ value, label, sub, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setCollectionMode(value)}
+                className={`no-tap rounded-2xl border p-3 text-left transition-colors ${
+                  collectionMode === value
+                    ? 'border-brand-400 bg-brand-50'
+                    : 'border-ink-200 bg-white'
+                }`}
+              >
+                <Icon size={18} className={collectionMode === value ? 'text-brand-600' : 'text-ink-400'} />
+                <p className="mt-1.5 text-sm font-semibold text-ink-900">{label}</p>
+                <p className="text-xs text-ink-400">{sub}</p>
+              </button>
+            ))}
+          </div>
+          {collectionMode === 'office' && (
+            <p className="mt-1.5 text-xs text-ink-500">
+              The customer will pay the office directly. The office will owe you the amount paid to the restaurant.
+            </p>
+          )}
         </section>
 
         <section>

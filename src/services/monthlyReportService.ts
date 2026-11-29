@@ -25,6 +25,10 @@ export const monthlyReportService = {
       totalAdvances: data?.total_advances ?? 0,
       totalLiabilities: data?.total_liabilities ?? 0,
       amountToReceive: data?.final_settlement ?? null,
+      officeOrders: data?.office_orders ?? 0,
+      officePending: data?.office_pending ?? 0,
+      officeSettled: data?.office_settled ?? 0,
+      officePendingOrders: data?.office_pending_orders ?? 0,
     };
   },
 };

@@ -54,14 +54,24 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
   const completed = orders.filter((o) => o.status === 'COMPLETED');
   let totalPaid = 0;
   let totalCollected = 0;
+  let officePending = 0;
+  let officeSettled = 0;
   let positiveCount = 0;
   let negativeCount = 0;
   for (const o of completed) {
     totalPaid += o.paidToRestaurant;
-    totalCollected += o.collectedFromCustomer ?? 0;
-    const m = marginOf(o);
-    if (m >= 0) positiveCount++;
-    else negativeCount++;
+    if (o.collectionMode === 'office') {
+      if (o.officeSettlementStatus === 'settled') {
+        officeSettled += o.paidToRestaurant;
+      } else {
+        officePending += o.paidToRestaurant;
+      }
+    } else {
+      totalCollected += o.collectedFromCustomer ?? 0;
+      const m = marginOf(o);
+      if (m >= 0) positiveCount++;
+      else negativeCount++;
+    }
   }
   const totalMargin = totalCollected - totalPaid;
 
@@ -79,6 +89,8 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     ['Total Paid to Restaurants', `Rs. ${totalPaid.toLocaleString('en-IN')}`],
     ['Total Collected from Customers', `Rs. ${totalCollected.toLocaleString('en-IN')}`],
     ['Total Delivery Margin', `Rs. ${totalMargin.toLocaleString('en-IN')}`],
+    ['Office Pending (owed to rider)', `Rs. ${officePending.toLocaleString('en-IN')}`],
+    ['Office Settled', `Rs. ${officeSettled.toLocaleString('en-IN')}`],
     ['Positive-Margin Orders', String(positiveCount)],
     ['Negative-Margin Orders', String(negativeCount)],
   ];
@@ -119,12 +131,20 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
       y = 20;
     }
     const m = marginOf(o);
+    const isOffice = o.collectionMode === 'office';
     const row = [
       o.orderNumber,
-      o.restaurantName.length > 22 ? o.restaurantName.slice(0, 20) + '..' : o.restaurantName,
+      (isOffice ? '[Office] ' : '') +
+        (o.restaurantName.length > 22 ? o.restaurantName.slice(0, 20) + '..' : o.restaurantName),
       `Rs. ${o.paidToRestaurant.toLocaleString('en-IN')}`,
-      `Rs. ${(o.collectedFromCustomer ?? 0).toLocaleString('en-IN')}`,
-      `${m >= 0 ? '+' : '-'}Rs. ${Math.abs(m).toLocaleString('en-IN')}`,
+      isOffice
+        ? 'Office'
+        : `Rs. ${(o.collectedFromCustomer ?? 0).toLocaleString('en-IN')}`,
+      isOffice
+        ? o.officeSettlementStatus === 'settled'
+          ? 'Settled'
+          : `Owes ${o.paidToRestaurant.toLocaleString('en-IN')}`
+        : `${m >= 0 ? '+' : '-'}Rs. ${Math.abs(m).toLocaleString('en-IN')}`,
     ];
     doc.setTextColor(0, 0, 0);
     for (let i = 0; i < row.length; i++) {

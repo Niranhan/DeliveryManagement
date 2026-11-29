@@ -6,6 +6,7 @@ export interface DayStats {
   totalPaid: number;
   totalCollected: number;
   totalMargin: number;
+  officeOwesMe: number;
   activeCount: number;
   completedCount: number;
 }
@@ -13,6 +14,7 @@ export interface DayStats {
 export function computeStats(orders: Order[]): DayStats {
   let totalPaid = 0;
   let totalCollected = 0;
+  let officeOwesMe = 0;
   let activeCount = 0;
   let completedCount = 0;
 
@@ -23,7 +25,15 @@ export function computeStats(orders: Order[]): DayStats {
     } else if (o.status === 'COMPLETED') {
       completedCount++;
       totalPaid += o.paidToRestaurant;
-      totalCollected += o.collectedFromCustomer ?? 0;
+      // Office-collected orders bring no cash to the rider; the paid amount
+      // becomes a receivable from the office instead.
+      if (o.collectionMode === 'office') {
+        if (o.officeSettlementStatus === 'pending') {
+          officeOwesMe += o.paidToRestaurant;
+        }
+      } else {
+        totalCollected += o.collectedFromCustomer ?? 0;
+      }
     }
   }
 
@@ -32,6 +42,7 @@ export function computeStats(orders: Order[]): DayStats {
     totalPaid,
     totalCollected,
     totalMargin: totalCollected - totalPaid,
+    officeOwesMe,
     activeCount,
     completedCount,
   };
@@ -61,6 +72,13 @@ export function computeRestaurantBreakdown(orders: Order[]): RestaurantBreakdown
         margin: 0,
       };
       map.set(o.restaurantId, row);
+    }
+    if (o.collectionMode === 'office') {
+      // Customer paid the office directly — no cash collected by the
+      // rider and no margin impact for this restaurant row.
+      row.orderCount++;
+      row.paid += o.paidToRestaurant;
+      continue;
     }
     row.orderCount++;
     row.paid += o.paidToRestaurant;

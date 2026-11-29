@@ -1,5 +1,7 @@
 export type OrderStatus = 'WAITING' | 'COMPLETED' | 'CANCELLED';
 export type DutyStatus = 'OPEN' | 'CLOSED';
+export type CollectionMode = 'rider' | 'office';
+export type OfficeSettlementStatus = 'pending' | 'settled';
 
 export interface Restaurant {
   id: string;
@@ -26,6 +28,9 @@ export interface Order {
   paidToRestaurant: number;
   collectedFromCustomer: number | null;
   status: OrderStatus;
+  collectionMode: CollectionMode;
+  officeSettlementStatus: OfficeSettlementStatus | null;
+  settledAt: string | null;
   createdAt: string;
   completedAt: string | null;
   dutyId: string;
@@ -92,12 +97,24 @@ export interface MonthlyReport {
   totalAdvances: number;
   totalLiabilities: number;
   amountToReceive: number | null;
+  officeOrders: number;
+  officePending: number;
+  officeSettled: number;
+  officePendingOrders: number;
 }
 
-export const marginOf = (order: Pick<Order, 'collectedFromCustomer' | 'paidToRestaurant'>): number => {
+export const marginOf = (
+  order: Pick<Order, 'collectedFromCustomer' | 'paidToRestaurant' | 'collectionMode'>,
+): number => {
+  // Office-collected orders are never a margin loss: the customer paid the
+  // office directly and the paid amount becomes a receivable instead.
+  if (order.collectionMode === 'office') return 0;
   if (order.collectedFromCustomer == null) return 0;
   return order.collectedFromCustomer - order.paidToRestaurant;
 };
+
+export const isOfficeOrder = (order: Pick<Order, 'collectionMode'>): boolean =>
+  order.collectionMode === 'office';
 
 export const formatRs = (amount: number): string => {
   const sign = amount < 0 ? '-' : '';

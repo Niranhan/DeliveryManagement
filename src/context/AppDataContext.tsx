@@ -2,7 +2,8 @@ import { createContext, useContext, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Duty, Order, Restaurant } from '@/types';
-import { orderService, restaurantService } from '@/services/dataService';
+import type { CollectionMode } from '@/types';
+import { orderService, restaurantService, officeSettlementService } from '@/services/dataService';
 import { dutyService } from '@/services/dutyService';
 
 interface AppDataContextValue {
@@ -16,8 +17,10 @@ interface AppDataContextValue {
     restaurantName: string;
     paidToRestaurant: number;
     customerReference: string;
+    collectionMode: CollectionMode;
   }) => Promise<Order>;
   completeOrder: (id: string, collected: number) => Promise<void>;
+  completeOrderOffice: (id: string) => Promise<void>;
   deleteOrder: (id: string) => Promise<void>;
   addRestaurant: (name: string) => Promise<Restaurant | null>;
   updateRestaurant: (id: string, name: string) => Promise<void>;
@@ -92,7 +95,23 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     const existing = cachedOrders.find((o) => o.id === id);
     const restaurantName = existing?.restaurantName ?? 'Unknown Restaurant';
 
-    const updated = await orderService.completeOrder(id, collected, restaurantName);
+    const updated = await orderService.completeOrder(id, {
+      collectedFromCustomer: collected,
+      restaurantName,
+    });
+    if (updated) {
+      queryClient.setQueryData<Order[]>(['orders'], (prev) =>
+        prev ? prev.map((o) => (o.id === id ? updated : o)) : prev,
+      );
+    }
+  };
+
+  const completeOrderOffice: AppDataContextValue['completeOrderOffice'] = async (id) => {
+    const cachedOrders = queryClient.getQueryData<Order[]>(['orders']) ?? [];
+    const existing = cachedOrders.find((o) => o.id === id);
+    const restaurantName = existing?.restaurantName ?? 'Unknown Restaurant';
+
+    const updated = await orderService.completeOrderOffice(id, restaurantName);
     if (updated) {
       queryClient.setQueryData<Order[]>(['orders'], (prev) =>
         prev ? prev.map((o) => (o.id === id ? updated : o)) : prev,
@@ -188,6 +207,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     loading,
     createOrder,
     completeOrder,
+    completeOrderOffice,
     deleteOrder,
     addRestaurant,
     updateRestaurant,

@@ -4,6 +4,7 @@ import { marginOf, formatRsPlain } from '@/types';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { OfficeBadge } from '@/components/ui/OfficeBadge';
 import { CheckCircle, Clock, User } from 'lucide-react';
 
 export function OrderDetailsScreen() {
@@ -40,6 +41,7 @@ export function OrderDetailsScreen() {
           <div className="flex items-center gap-2">
             <span className="text-lg font-bold text-ink-900">{order.orderNumber}</span>
             <StatusBadge status={order.status} />
+            {order.collectionMode === 'office' && <OfficeBadge />}
           </div>
           <p className="mt-1 text-sm font-semibold text-ink-700">{order.restaurantName}</p>
 
@@ -73,7 +75,24 @@ export function OrderDetailsScreen() {
               <span className="text-base font-bold text-ink-900">{formatRsPlain(order.paidToRestaurant)}</span>
             </div>
 
-            {order.status === 'COMPLETED' && (
+            {order.status === 'COMPLETED' && order.collectionMode === 'office' && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-ink-500">Collected from customer</span>
+                  <span className="text-base font-bold text-ink-500">Office collected directly</span>
+                </div>
+                <div className="flex items-center justify-between border-t border-ink-100 pt-3">
+                  <span className="text-sm font-semibold text-ink-700">Office owes me</span>
+                  <span className="text-lg font-bold text-warning-700">
+                    {order.officeSettlementStatus === 'settled'
+                      ? `Settled ${formatRsPlain(order.paidToRestaurant)}`
+                      : formatRsPlain(order.paidToRestaurant)}
+                  </span>
+                </div>
+              </>
+            )}
+
+            {order.status === 'COMPLETED' && order.collectionMode === 'rider' && (
               <>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-ink-500">Collected from customer</span>
@@ -90,7 +109,9 @@ export function OrderDetailsScreen() {
 
             {order.status === 'WAITING' && (
               <div className="rounded-xl bg-warning-50 px-3 py-2.5 text-sm text-warning-700">
-                Waiting for delivery — collect from customer to complete.
+                {order.collectionMode === 'office'
+                  ? 'Waiting for delivery — the customer will pay the office directly.'
+                  : 'Waiting for delivery — collect from customer to complete.'}
               </div>
             )}
           </div>

@@ -57,6 +57,9 @@ const SalaryAdvancesScreen = lazy(() =>
 const CompanyLiabilityScreen = lazy(() =>
   import('@/screens/CompanyLiabilityScreen').then((m) => ({ default: m.CompanyLiabilityScreen })),
 );
+const PendingFromOfficeScreen = lazy(() =>
+  import('@/screens/PendingFromOfficeScreen').then((m) => ({ default: m.PendingFromOfficeScreen })),
+);
 
 function RouteFallback() {
   return (
@@ -97,6 +100,7 @@ export default function App() {
                       <Route path="/salary" element={<SalaryScreen />} />
                       <Route path="/advances" element={<SalaryAdvancesScreen />} />
                       <Route path="/liabilities" element={<CompanyLiabilityScreen />} />
+                      <Route path="/office" element={<PendingFromOfficeScreen />} />
                       <Route path="*" element={<Navigate to="/home" replace />} />
                     </Routes>
                   </Suspense>

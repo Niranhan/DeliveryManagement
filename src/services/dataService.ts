@@ -1,4 +1,4 @@
-import type { Order, Restaurant } from '@/types';
+import type { CollectionMode, OfficeSettlementStatus, Order, Restaurant } from '@/types';
 import { supabase } from '@/lib/supabase';
 import { requireUserId } from '@/lib/auth';
 
@@ -19,6 +19,9 @@ interface DbOrder {
   paid_to_restaurant: number;
   collected_from_customer: number | null;
   status: 'WAITING' | 'COMPLETED' | 'CANCELLED';
+  collection_mode: string | null;
+  office_settlement_status: string | null;
+  settled_at: string | null;
   created_at: string;
   completed_at: string | null;
   duty_id: string;
@@ -45,6 +48,12 @@ function mapOrder(row: DbOrder, restaurantName: string): Order {
         ? null
         : Number(row.collected_from_customer),
     status: row.status,
+    collectionMode: row.collection_mode === 'office' ? 'office' : 'rider',
+    officeSettlementStatus:
+      row.office_settlement_status === 'pending' || row.office_settlement_status === 'settled'
+        ? row.office_settlement_status
+        : null,
+    settledAt: row.settled_at,
     createdAt: row.created_at,
     completedAt: row.completed_at,
     dutyId: row.duty_id,
@@ -142,22 +151,28 @@ export const orderService = {
     restaurantName: string;
     paidToRestaurant: number;
     customerReference: string;
+    collectionMode: CollectionMode;
     dutyId: string;
   }): Promise<Order> {
     const userId = await requireUserId();
     const orderNumber = await nextOrderNumber();
 
+    const base = {
+      user_id: userId,
+      restaurant_id: input.restaurantId,
+      customer_reference: input.customerReference.trim(),
+      paid_to_restaurant: input.paidToRestaurant,
+      collection_mode: input.collectionMode,
+      duty_id: input.dutyId,
+    };
+
     const { data, error } = await supabase
       .from('orders')
       .insert({
-        user_id: userId,
+        ...base,
         order_number: orderNumber,
-        restaurant_id: input.restaurantId,
-        customer_reference: input.customerReference.trim(),
-        paid_to_restaurant: input.paidToRestaurant,
         collected_from_customer: null,
         status: 'WAITING',
-        duty_id: input.dutyId,
       })
       .select()
       .single();
@@ -167,14 +182,10 @@ export const orderService = {
       const { data: retryData, error: retryError } = await supabase
         .from('orders')
         .insert({
-          user_id: userId,
+          ...base,
           order_number: retryNumber,
-          restaurant_id: input.restaurantId,
-          customer_reference: input.customerReference.trim(),
-          paid_to_restaurant: input.paidToRestaurant,
           collected_from_customer: null,
           status: 'WAITING',
-          duty_id: input.dutyId,
         })
         .select()
         .single();
@@ -193,7 +204,32 @@ export const orderService = {
   // cached orders list) instead of re-fetching all restaurants here.
   async completeOrder(
     id: string,
-    collectedFromCustomer: number,
+    input: { collectedFromCustomer: number; restaurantName: string },
+  ): Promise<Order | undefined> {
+    const userId = await requireUserId();
+    const { data, error } = await supabase
+      .from('orders')
+      .update({
+        status: 'COMPLETED',
+        completed_at: new Date().toISOString(),
+        collected_from_customer: input.collectedFromCustomer,
+      })
+      .eq('id', id)
+      .eq('user_id', userId)
+      .eq('status', 'WAITING')
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) throw new Error('Order not found, not yours, or already completed.');
+
+    return mapOrder(data as DbOrder, input.restaurantName);
+  },
+
+  // One update, setting exactly the required fields. The database keeps
+  // collected_from_customer null for office orders.
+  async completeOrderOffice(
+    id: string,
     restaurantName: string,
   ): Promise<Order | undefined> {
     const userId = await requireUserId();
@@ -202,7 +238,9 @@ export const orderService = {
       .update({
         status: 'COMPLETED',
         completed_at: new Date().toISOString(),
-        collected_from_customer: collectedFromCustomer,
+        collection_mode: 'office',
+        office_settlement_status: 'pending',
+        collected_from_customer: null,
       })
       .eq('id', id)
       .eq('user_id', userId)
@@ -214,6 +252,53 @@ export const orderService = {
     if (!data) throw new Error('Order not found, not yours, or already completed.');
 
     return mapOrder(data as DbOrder, restaurantName);
+  },
+
+  async getPendingOfficeOrders(): Promise<Order[]> {
+    const userId = await requireUserId();
+    const [restaurantResult, orderResult] = await Promise.all([
+      supabase.from('restaurants').select('id, name').eq('user_id', userId),
+      supabase
+        .from('orders')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('collection_mode', 'office')
+        .eq('office_settlement_status', 'pending')
+        .order('completed_at', { ascending: false }),
+    ]);
+
+    if (restaurantResult.error) throw restaurantResult.error;
+    if (orderResult.error) throw orderResult.error;
+
+    const restaurantNames = new Map(
+      (restaurantResult.data as { id: string; name: string }[]).map((r) => [r.id, r.name]),
+    );
+
+    return (orderResult.data as DbOrder[]).map((row) =>
+      mapOrder(row, restaurantNames.get(row.restaurant_id) ?? 'Unknown Restaurant'),
+    );
+  },
+
+  // Only these two fields change, so this works even when the duty is
+  // closed — the database rejects any other edit on a closed-duty order.
+  async setOfficeSettlement(
+    id: string,
+    officeSettlementStatus: OfficeSettlementStatus,
+  ): Promise<boolean> {
+    const userId = await requireUserId();
+    const { data, error } = await supabase
+      .from('orders')
+      .update({
+        office_settlement_status: officeSettlementStatus,
+        settled_at: officeSettlementStatus === 'settled' ? new Date().toISOString() : null,
+      })
+      .eq('id', id)
+      .eq('user_id', userId)
+      .eq('collection_mode', 'office')
+      .select('id');
+
+    if (error) throw error;
+    return (data?.length ?? 0) > 0;
   },
 
   /**
@@ -244,6 +329,37 @@ export const orderService = {
 
     if (error) throw error;
     return (data?.length ?? 0) > 0;
+  },
+};
+
+export const officeSettlementService = {
+  async getAll(): Promise<{ pending: Order[]; settled: Order[] }> {
+    const userId = await requireUserId();
+    const [restaurantResult, orderResult] = await Promise.all([
+      supabase.from('restaurants').select('id, name').eq('user_id', userId),
+      supabase
+        .from('orders')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('collection_mode', 'office')
+        .in('office_settlement_status', ['pending', 'settled'])
+        .order('completed_at', { ascending: false }),
+    ]);
+
+    if (restaurantResult.error) throw restaurantResult.error;
+    if (orderResult.error) throw orderResult.error;
+
+    const restaurantNames = new Map(
+      (restaurantResult.data as { id: string; name: string }[]).map((r) => [r.id, r.name]),
+    );
+
+    const mapped = (orderResult.data as DbOrder[]).map((row) =>
+      mapOrder(row, restaurantNames.get(row.restaurant_id) ?? 'Unknown Restaurant'),
+    );
+    return {
+      pending: mapped.filter((o) => o.officeSettlementStatus === 'pending'),
+      settled: mapped.filter((o) => o.officeSettlementStatus === 'settled'),
+    };
   },
 };
 

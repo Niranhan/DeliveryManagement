@@ -30,6 +30,9 @@ interface DbOrder {
   paid_to_restaurant: number;
   collected_from_customer: number | null;
   status: 'WAITING' | 'COMPLETED' | 'CANCELLED';
+  collection_mode: string | null;
+  office_settlement_status: string | null;
+  settled_at: string | null;
   created_at: string;
   completed_at: string | null;
   duty_id: string;
@@ -109,6 +112,12 @@ export function DutyDetailScreen() {
           collectedFromCustomer:
             row.collected_from_customer == null ? null : Number(row.collected_from_customer),
           status: row.status,
+          collectionMode: row.collection_mode === 'office' ? ('office' as const) : ('rider' as const),
+          officeSettlementStatus:
+            row.office_settlement_status === 'pending' || row.office_settlement_status === 'settled'
+              ? (row.office_settlement_status as 'pending' | 'settled')
+              : null,
+          settledAt: row.settled_at,
           createdAt: row.created_at,
           completedAt: row.completed_at,
           dutyId: row.duty_id,
@@ -131,8 +140,16 @@ export function DutyDetailScreen() {
 
   const completed = orders.filter((o) => o.status === 'COMPLETED');
   const paid = completed.reduce((s, o) => s + o.paidToRestaurant, 0);
-  const collected = completed.reduce((s, o) => s + (o.collectedFromCustomer ?? 0), 0);
+  const collected = completed.reduce(
+    (s, o) => s + (o.collectionMode === 'office' ? 0 : (o.collectedFromCustomer ?? 0)),
+    0,
+  );
   const margin = collected - paid;
+  const officeOwesMe = completed.reduce(
+    (s, o) =>
+      s + (o.collectionMode === 'office' && o.officeSettlementStatus !== 'settled' ? o.paidToRestaurant : 0),
+    0,
+  );
 
   return (
     <AppShell showNav={false}>
@@ -177,6 +194,11 @@ export function DutyDetailScreen() {
                 tone={margin >= 0 ? 'success' : undefined}
                 emphasis
               />
+              {officeOwesMe > 0 && (
+                <div className="col-span-3">
+                  <StatCard label="Office Owes Me" value={formatRsPlain(officeOwesMe)} tone="warning" emphasis />
+                </div>
+              )}
             </div>
 
             <div>

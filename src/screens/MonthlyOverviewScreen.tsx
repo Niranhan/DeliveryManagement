@@ -73,6 +73,16 @@ export function MonthlyOverviewScreen() {
               <div className="mt-2.5">
                 <StatCard label="Delivery Margin" value={formatRsPlain(report.deliveryMargin)} tone="success" emphasis />
               </div>
+              {(report.officeOrders > 0 || report.officePending > 0 || report.officeSettled > 0) && (
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                  <StatCard
+                    label="Office Pending"
+                    value={formatRsPlain(report.officePending)}
+                    tone={report.officePending > 0 ? 'warning' : 'default'}
+                  />
+                  <StatCard label="Office Settled" value={formatRsPlain(report.officeSettled)} tone="success" />
+                </div>
+              )}
             </div>
 
             <div>

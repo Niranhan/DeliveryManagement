@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Order } from '@/types';
 import { formatRs, formatRsPlain, marginOf } from '@/types';
 import { StatusBadge } from './ui/StatusBadge';
+import { OfficeBadge } from './ui/OfficeBadge';
 import { ChevronRight, Trash2 } from 'lucide-react';
 
 // + AFTER
@@ -38,28 +39,46 @@ export function OrderCard({
               <div className="flex items-center gap-2">
                 <span className="text-base font-bold text-ink-900">{order.orderNumber}</span>
                 <StatusBadge status={order.status} />
+                {order.collectionMode === 'office' && <OfficeBadge />}
               </div>
               <p className="mt-0.5 truncate text-sm font-medium text-ink-700">{order.restaurantName}</p>
               {order.customerReference && <p className="truncate text-xs text-ink-400">Customer: {order.customerReference}</p>}
             </div>
             <ChevronRight size={18} className="mt-1 shrink-0 text-ink-300" />
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2 border-t border-ink-100 pt-3">
-            <div>
-              <p className="text-[11px] uppercase tracking-wide text-ink-400">Paid</p>
-              <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.paidToRestaurant)}</p>
+          {order.collectionMode === 'office' ? (
+            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-ink-100 pt-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-ink-400">Paid</p>
+                <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.paidToRestaurant)}</p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-ink-400">Office owes</p>
+                <p className="text-sm font-bold text-warning-700">
+                  {order.officeSettlementStatus === 'settled'
+                    ? 'Settled'
+                    : formatRsPlain(order.paidToRestaurant)}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-[11px] uppercase tracking-wide text-ink-400">Collected</p>
-              <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.collectedFromCustomer ?? 0)}</p>
+          ) : (
+            <div className="mt-3 grid grid-cols-3 gap-2 border-t border-ink-100 pt-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-ink-400">Paid</p>
+                <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.paidToRestaurant)}</p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-ink-400">Collected</p>
+                <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.collectedFromCustomer ?? 0)}</p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-ink-400">Margin</p>
+                <p className={`text-sm font-bold ${margin >= 0 ? 'text-success-600' : 'text-danger-600'}`}>
+                  {margin >= 0 ? '+' : '-'}Rs. {Math.abs(margin).toLocaleString('en-IN')}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-[11px] uppercase tracking-wide text-ink-400">Margin</p>
-              <p className={`text-sm font-bold ${margin >= 0 ? 'text-success-600' : 'text-danger-600'}`}>
-                {margin >= 0 ? '+' : '-'}Rs. {Math.abs(margin).toLocaleString('en-IN')}
-              </p>
-            </div>
-          </div>
+          )}
         </div>
       </button>
     );
@@ -92,6 +111,7 @@ export function OrderCard({
           <div className="flex items-center gap-2">
             <span className="text-lg font-bold text-ink-900">{order.orderNumber}</span>
             <StatusBadge status={order.status} />
+            {order.collectionMode === 'office' && <OfficeBadge />}
           </div>
           <p className="mt-0.5 truncate text-sm font-semibold text-ink-700">{order.restaurantName}</p>
           {order.customerReference && (
