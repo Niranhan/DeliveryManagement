@@ -1,18 +1,12 @@
-export type MarginTone = 'positive' | 'negative' | 'zero';
-
-export const marginTone = (amount: number): MarginTone =>
-  amount > 0 ? 'positive' : amount < 0 ? 'negative' : 'zero';
-
-const toneCls: Record<MarginTone, string> = {
-  positive: 'text-success-600',
-  negative: 'text-danger-600',
-  zero: 'text-ink-900',
+// One place that decides how a margin is colored, so every screen agrees.
+// Full class names are written out on purpose: Tailwind only keeps classes
+// it can find as complete strings in the source code.
+export const marginCls = (amount: number): string => {
+  if (amount < 0) return 'text-danger-600';
+  if (amount > 0) return 'text-success-600';
+  return 'text-ink-500';
 };
 
-export const marginCls = (amount: number): string => toneCls[marginTone(amount)];
-
-export const formatMarginText = (amount: number): string => {
-  const sign = amount < 0 ? '-' : '+';
-  const abs = Math.abs(amount);
-  return amount === 0 ? `Rs. ${abs.toLocaleString('en-IN')}` : `${sign}Rs. ${abs.toLocaleString('en-IN')}`;
-};
+// Background and border for a margin summary box.
+export const marginBoxCls = (amount: number): string =>
+  amount < 0 ? 'border-danger-200 bg-danger-50' : 'border-ink-100 bg-ink-50';
