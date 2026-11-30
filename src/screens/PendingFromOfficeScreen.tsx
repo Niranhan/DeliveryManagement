@@ -1,21 +1,54 @@
 import { useEffect, useState } from 'react';
 import { useAppData } from '@/context/AppDataContext';
 import { officeSettlementService, orderService } from '@/services/dataService';
-import type { Order } from '@/types';
-import { formatRsPlain } from '@/types';
+import type { Order, OfficeReceiver } from '@/types';
+import { formatRsPlain, formatMargin, laterMarginOf, laterSettlementNote } from '@/types';
+import { computeLaterSettlements } from '@/utils/stats';
+import { marginCls, marginBoxCls } from '@/utils/marginDisplay';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { AmountInput } from '@/components/ui/AmountInput';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
-import { Building2, Check, Undo2, Lock } from 'lucide-react';
+import { Building2, Check, Undo2, Lock, Bike } from 'lucide-react';
 
 type Dialog =
   | { kind: 'none' }
-  | { kind: 'confirm-single'; order: Order; dutyStatus: 'OPEN' | 'CLOSED' }
+  | { kind: 'settle'; order: Order; dutyStatus: 'OPEN' | 'CLOSED' }
   | { kind: 'confirm-bulk' }
-  | { kind: 'settled-at-restaurant-amount'; count: number; total: number };
+  | { kind: 'bulk-result'; count: number; total: number; older: number; failed: number }
+  | { kind: 'confirm-undo'; order: Order };
+
+const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+// "today", "yesterday", "3 days ago" by calendar day, so an old unsettled
+// order is easy to spot.
+function daysAgoLabel(iso: string | null): string {
+  if (!iso) return '';
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOfDay(new Date()) - startOfDay(new Date(iso))) / 86_400_000);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  return `${days} days ago`;
+}
+
+function bulkResultText(d: { count: number; total: number; older: number; failed: number }): string {
+  const parts: string[] = [];
+  if (d.count > 0) {
+    parts.push(
+      `${d.count} order${d.count === 1 ? '' : 's'} (${formatRsPlain(d.total)}) settled at the restaurant amount.`,
+    );
+  }
+  if (d.failed > 0) parts.push(`${d.failed} could not be settled. Please check the list.`);
+  if (d.older > 0) {
+    parts.push(
+      `${d.older} older order${d.older === 1 ? '' : 's'} need an amount and who received it, so settle ${d.older === 1 ? 'it' : 'them'} one by one.`,
+    );
+  }
+  return parts.join(' ');
+}
 
 export function PendingFromOfficeScreen() {
   const { refresh, currentDuty } = useAppData();
@@ -28,9 +61,11 @@ export function PendingFromOfficeScreen() {
   const [dialog, setDialog] = useState<Dialog>({ kind: 'none' });
   const [amountInput, setAmountInput] = useState('');
   const [amountError, setAmountError] = useState('');
+  const [receivedBy, setReceivedBy] = useState<OfficeReceiver | null>(null);
+  const [receiverError, setReceiverError] = useState('');
 
-  // Note: load() does not clear the error, so messages set by the caller
-  // stay visible after a refresh.
+  // load() does not clear the error, so messages set by the caller stay
+  // visible after a refresh.
   const load = async () => {
     try {
       const { pending: p, settled: s } = await officeSettlementService.getAll();
@@ -53,11 +88,21 @@ export function PendingFromOfficeScreen() {
   }, []);
 
   const totalPending = pending.reduce((sum, o) => sum + o.paidToRestaurant, 0);
+  // Only orders of the duty that is still open can be settled in bulk.
+  const todaysPending = pending.filter((o) => currentDuty != null && o.dutyId === currentDuty.id);
+  const todaysTotal = todaysPending.reduce((sum, o) => sum + o.paidToRestaurant, 0);
+  const laterStats = computeLaterSettlements(settled);
 
-  const refetchAfterRejection = async () => {
+  const closeDialog = () => {
     setDialog({ kind: 'none' });
     setAmountInput('');
     setAmountError('');
+    setReceivedBy(null);
+    setReceiverError('');
+  };
+
+  const refetchAfterRejection = async () => {
+    closeDialog();
     await load();
     await refresh();
     setError(
@@ -67,7 +112,7 @@ export function PendingFromOfficeScreen() {
 
   // Right before settling, the duty status is re-read fresh from the
   // database, because cached state may be stale.
-  const askSettle = async (order: Order) => {
+  const openSettle = async (order: Order) => {
     setUpdatingId(order.id);
     setError('');
     try {
@@ -77,13 +122,13 @@ export function PendingFromOfficeScreen() {
         setError('This order could not be found. The list was refreshed.');
         return;
       }
-      if (dutyStatus === 'OPEN') {
-        // Prefill with the restaurant amount. The rider only edits it if
-        // the office paid a different amount.
-        setAmountInput(String(order.paidToRestaurant));
-        setAmountError('');
-      }
-      setDialog({ kind: 'confirm-single', order, dutyStatus });
+      // Open duty: prefilled with the restaurant amount, as before.
+      // Closed duty: empty on purpose, so the real amount is entered.
+      setAmountInput(dutyStatus === 'OPEN' ? String(order.paidToRestaurant) : '');
+      setAmountError('');
+      setReceivedBy(null);
+      setReceiverError('');
+      setDialog({ kind: 'settle', order, dutyStatus });
     } catch {
       setError('Could not check the duty status. Please try again.');
     } finally {
@@ -91,42 +136,36 @@ export function PendingFromOfficeScreen() {
     }
   };
 
-  const settleOpenDuty = async (order: Order) => {
+  const confirmSettle = async () => {
+    if (dialog.kind !== 'settle' || updatingId !== null) return;
+    const { order, dutyStatus } = dialog;
+
     const amt = Number(amountInput);
     if (!amountInput.trim() || Number.isNaN(amt) || amt < 0) {
-      setAmountError('Enter the amount received from the office.');
+      setAmountError(
+        dutyStatus === 'OPEN'
+          ? 'Enter the amount received from the office.'
+          : 'Enter how much the office gave you.',
+      );
       return;
     }
-    setUpdatingId(order.id);
-    setError('');
-    try {
-      const ok = await orderService.settleOfficeOrderInDuty(order.id, amt);
-      if (!ok) {
-        await refetchAfterRejection();
-        return;
-      }
-      setDialog({ kind: 'none' });
-      setAmountInput('');
-      setAmountError('');
-      await load();
-      await refresh();
-    } catch {
-      await refetchAfterRejection();
-    } finally {
-      setUpdatingId(null);
+    if (dutyStatus === 'CLOSED' && receivedBy == null) {
+      setReceiverError('Choose who received the money.');
+      return;
     }
-  };
 
-  const settleClosedDuty = async (order: Order) => {
-    setDialog({ kind: 'none' });
     setUpdatingId(order.id);
     setError('');
     try {
-      const ok = await orderService.settleOfficeOrderAfterClose(order.id);
+      const ok =
+        dutyStatus === 'OPEN'
+          ? await orderService.settleOfficeOrderInDuty(order.id, amt)
+          : await orderService.settleOfficeOrderAfterClose(order.id, amt, receivedBy as OfficeReceiver);
       if (!ok) {
         await refetchAfterRejection();
         return;
       }
+      closeDialog();
       await load();
       await refresh();
     } catch {
@@ -140,26 +179,29 @@ export function PendingFromOfficeScreen() {
     if (bulkRunning) return;
     setBulkRunning(true);
     setError('');
-    const targets = [...pending];
-    let settledCount = 0;
-    let settledTotal = 0;
+    const targets = [...todaysPending];
+    const older = pending.length - targets.length;
+    let count = 0;
+    let total = 0;
+    let failed = 0;
 
     try {
       for (const o of targets) {
         try {
           const dutyStatus = await orderService.getDutyStatusForOrder(o.id);
-          if (dutyStatus == null) continue;
-          const ok =
-            dutyStatus === 'OPEN'
-              ? await orderService.settleOfficeOrderInDuty(o.id, o.paidToRestaurant)
-              : await orderService.settleOfficeOrderAfterClose(o.id);
+          if (dutyStatus !== 'OPEN') {
+            failed++;
+            continue;
+          }
+          const ok = await orderService.settleOfficeOrderInDuty(o.id, o.paidToRestaurant);
           if (ok) {
-            settledCount++;
-            settledTotal += o.paidToRestaurant;
+            count++;
+            total += o.paidToRestaurant;
+          } else {
+            failed++;
           }
         } catch {
-          // A rejected update (duty changed mid-bulk) skips that order.
-          // The refetch below brings the list back to the truth.
+          failed++;
         }
       }
       await load();
@@ -167,21 +209,11 @@ export function PendingFromOfficeScreen() {
     } finally {
       setBulkRunning(false);
     }
-
-    const skipped = targets.length - settledCount;
-    if (skipped > 0) {
-      setError(
-        `${skipped} order${skipped === 1 ? '' : 's'} could not be settled. Please check the list and try again.`,
-      );
-    }
-    setDialog(
-      settledCount > 0
-        ? { kind: 'settled-at-restaurant-amount', count: settledCount, total: settledTotal }
-        : { kind: 'none' },
-    );
+    setDialog({ kind: 'bulk-result', count, total, older, failed });
   };
 
   const undoSettle = async (order: Order) => {
+    setDialog({ kind: 'none' });
     setUpdatingId(order.id);
     setError('');
     try {
@@ -205,8 +237,19 @@ export function PendingFromOfficeScreen() {
     }
   };
 
-  const amountDialogOrder =
-    dialog.kind === 'confirm-single' && dialog.dutyStatus === 'OPEN' ? dialog.order : null;
+  // Undoing a recorded settlement erases the amount and the receiver, so
+  // ask first.
+  const askUndo = (order: Order) => {
+    if (order.officeReceivedAmount != null) setDialog({ kind: 'confirm-undo', order });
+    else void undoSettle(order);
+  };
+
+  const settleOrder = dialog.kind === 'settle' ? dialog.order : null;
+  const settleClosed = dialog.kind === 'settle' && dialog.dutyStatus === 'CLOSED';
+  const amtNum = Number(amountInput);
+  const amtValid = amountInput.trim() !== '' && !Number.isNaN(amtNum) && amtNum >= 0;
+  const previewMargin =
+    settleOrder && settleClosed && amtValid ? amtNum - settleOrder.paidToRestaurant : null;
 
   return (
     <AppShell>
@@ -222,7 +265,7 @@ export function PendingFromOfficeScreen() {
             {pending.length} pending order{pending.length === 1 ? '' : 's'} · these are amounts you paid to
             restaurants where the customer paid the office directly.
           </p>
-          {pending.length > 1 && (
+          {todaysPending.length > 1 && (
             <div className="mt-3">
               <PrimaryButton
                 size="md"
@@ -231,10 +274,11 @@ export function PendingFromOfficeScreen() {
                 onClick={() => setDialog({ kind: 'confirm-bulk' })}
               >
                 <Check size={16} />
-                Settle All ({pending.length})
+                Settle Today's Orders ({todaysPending.length})
               </PrimaryButton>
               <p className="mt-1.5 text-xs text-warning-600">
-                Settled at restaurant amount. Settle individually to enter a different amount.
+                Settled at the restaurant amount. Older orders are settled one by one so the amount and who
+                received it can be recorded.
               </p>
             </div>
           )}
@@ -272,7 +316,7 @@ export function PendingFromOfficeScreen() {
                         )}
                         {o.completedAt && (
                           <p className="mt-0.5 text-xs text-ink-400">
-                            Completed {new Date(o.completedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                            Completed {shortDate(o.completedAt)} · {daysAgoLabel(o.completedAt)}
                           </p>
                         )}
                       </div>
@@ -287,7 +331,7 @@ export function PendingFromOfficeScreen() {
                         fullWidth
                         loading={updatingId === o.id}
                         disabled={updatingId !== null || bulkRunning}
-                        onClick={() => askSettle(o)}
+                        onClick={() => openSettle(o)}
                       >
                         <Check size={16} />
                         Mark Settled
@@ -295,6 +339,44 @@ export function PendingFromOfficeScreen() {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {laterStats.count > 0 && (
+              <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  Settled after the duty closed
+                </p>
+                <div className="mt-2 space-y-1.5 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-ink-500">Orders</span>
+                    <span className="font-semibold text-ink-900">{laterStats.count}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ink-500">Office gave</span>
+                    <span className="font-semibold text-ink-900">{formatRsPlain(laterStats.received)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ink-500">Received by you</span>
+                    <span className="font-semibold text-ink-900">{formatRsPlain(laterStats.byRider)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ink-500">Received by company</span>
+                    <span className="font-semibold text-ink-900">{formatRsPlain(laterStats.byCompany)}</span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-ink-100 pt-1.5">
+                    <span className="font-semibold text-ink-700">Margin</span>
+                    <span className={`font-bold ${marginCls(laterStats.margin)}`}>
+                      {formatMargin(laterStats.margin)}
+                    </span>
+                  </div>
+                </div>
+                {laterStats.unrecorded > 0 && (
+                  <p className="mt-2 text-xs text-ink-400">
+                    {laterStats.unrecorded} older settlement{laterStats.unrecorded === 1 ? '' : 's'} have no
+                    amount recorded and are not included above.
+                  </p>
+                )}
               </div>
             )}
 
@@ -306,6 +388,17 @@ export function PendingFromOfficeScreen() {
                   // duty is still the open one. After close it is locked.
                   const dutyIsOpen = currentDuty != null && o.dutyId === currentDuty.id;
                   const locked = o.settledInDuty && !dutyIsOpen;
+                  const later = !o.settledInDuty;
+                  const lm = later ? laterMarginOf(o) : null;
+                  const rightLabel = later
+                    ? o.officeReceivedAmount != null
+                      ? 'Office gave'
+                      : 'Was owed'
+                    : 'Received';
+                  const rightAmount = later
+                    ? (o.officeReceivedAmount ?? o.paidToRestaurant)
+                    : (o.collectedFromCustomer ?? o.paidToRestaurant);
+
                   return (
                     <div key={o.id} className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
                       <div className="flex items-start justify-between gap-2">
@@ -314,20 +407,33 @@ export function PendingFromOfficeScreen() {
                           <p className="mt-0.5 truncate text-sm font-semibold text-ink-700">{o.restaurantName}</p>
                           {o.settledAt && (
                             <p className="mt-0.5 text-xs text-success-600">
-                              Settled {new Date(o.settledAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                              Settled {shortDate(o.settledAt)}
                               {o.settledInDuty ? ' (during duty)' : ' (after close)'}
                             </p>
                           )}
                         </div>
                         <div className="text-right">
-                          <p className="text-[11px] uppercase tracking-wide text-ink-400">
-                            {o.collectedFromCustomer != null ? 'Received' : 'Was owed'}
-                          </p>
-                          <p className="text-lg font-bold text-success-600">
-                            {formatRsPlain(o.collectedFromCustomer ?? o.paidToRestaurant)}
-                          </p>
+                          <p className="text-[11px] uppercase tracking-wide text-ink-400">{rightLabel}</p>
+                          <p className="text-lg font-bold text-success-600">{formatRsPlain(rightAmount)}</p>
                         </div>
                       </div>
+
+                      {later && (
+                        <div className="mt-3 rounded-xl bg-ink-50 px-3 py-2.5">
+                          {lm != null && (
+                            <div className="flex items-center justify-between text-sm">
+                              <span className="text-ink-500">
+                                Received by {o.officeReceivedBy === 'company' ? 'company' : 'you'}
+                              </span>
+                              <span className={`font-bold ${marginCls(lm)}`}>Margin {formatMargin(lm)}</span>
+                            </div>
+                          )}
+                          <p className={`${lm != null ? 'mt-1 ' : ''}text-xs text-ink-500`}>
+                            {laterSettlementNote(o)}
+                          </p>
+                        </div>
+                      )}
+
                       <div className="mt-3">
                         {locked ? (
                           <div className="flex items-center justify-center gap-1.5 rounded-2xl bg-ink-50 px-3 py-2.5 text-sm font-semibold text-ink-400">
@@ -341,7 +447,7 @@ export function PendingFromOfficeScreen() {
                             fullWidth
                             loading={updatingId === o.id}
                             disabled={updatingId !== null || bulkRunning}
-                            onClick={() => undoSettle(o)}
+                            onClick={() => askUndo(o)}
                           >
                             <Undo2 size={16} />
                             Undo (back to pending)
@@ -357,27 +463,8 @@ export function PendingFromOfficeScreen() {
         )}
       </div>
 
-      {/* Settle when the duty is CLOSED: simple confirmation, no amount */}
-      <ConfirmDialog
-        open={dialog.kind === 'confirm-single' && dialog.dutyStatus === 'CLOSED'}
-        title="Mark as settled?"
-        description={
-          dialog.kind === 'confirm-single'
-            ? `${dialog.order.orderNumber} · ${dialog.order.restaurantName} — confirm only after the office has paid you ${formatRsPlain(dialog.order.paidToRestaurant)}. This duty is closed, so the amount stays outside that day's collected. You can undo this later.`
-            : ''
-        }
-        confirmLabel="Mark Settled"
-        icon={<Check size={24} className="text-success-600" />}
-        onConfirm={() => {
-          if (dialog.kind === 'confirm-single') {
-            void settleClosedDuty(dialog.order);
-          }
-        }}
-        onCancel={() => setDialog({ kind: 'none' })}
-      />
-
-      {/* Settle when the duty is OPEN: amount received from the office */}
-      {amountDialogOrder && (
+      {/* Settle one order: open duty asks the amount; closed duty also asks who received it */}
+      {settleOrder && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
           role="dialog"
@@ -385,21 +472,24 @@ export function PendingFromOfficeScreen() {
         >
           <div
             className="absolute inset-0 bg-black/40"
-            onClick={() => updatingId === null && setDialog({ kind: 'none' })}
+            onClick={() => updatingId === null && closeDialog()}
           />
-          <div className="relative mx-auto w-full max-w-[480px] rounded-t-3xl bg-white p-5 pb-6 shadow-xl sm:rounded-3xl">
-            <h2 className="text-lg font-bold text-ink-900">Amount received from office</h2>
+          <div className="relative mx-auto max-h-[90vh] w-full max-w-[480px] overflow-y-auto rounded-t-3xl bg-white p-5 pb-6 shadow-xl sm:rounded-3xl">
+            <h2 className="text-lg font-bold text-ink-900">
+              {settleClosed ? 'How much did the office give you?' : 'Amount received from office'}
+            </h2>
             <p className="mt-1.5 text-sm text-ink-500">
-              {amountDialogOrder.orderNumber} · {amountDialogOrder.restaurantName}
+              {settleOrder.orderNumber} · {settleOrder.restaurantName}
             </p>
             <p className="mt-1 text-xs text-ink-400">
-              Your duty is still open, so this amount counts as today's collected money. It is
-              filled with the restaurant amount. Change it only if the office paid a different amount.
+              {settleClosed
+                ? `You paid the restaurant ${formatRsPlain(settleOrder.paidToRestaurant)}. That duty is closed, so its totals will not change. This is saved as a later settlement with a note in history.`
+                : "Your duty is still open, so this amount counts as today's collected money. It is filled with the restaurant amount. Change it only if the office paid a different amount."}
             </p>
 
             <div className="mt-4">
               <AmountInput
-                label="Amount received from office"
+                label={settleClosed ? 'Amount the office gave you' : 'Amount received from office'}
                 prefix="Rs."
                 value={amountInput}
                 onChange={(e) => {
@@ -411,18 +501,66 @@ export function PendingFromOfficeScreen() {
               {amountError && <p className="mt-1.5 text-xs text-danger-600">{amountError}</p>}
             </div>
 
+            {previewMargin !== null && (
+              <div
+                className={`mt-3 flex items-center justify-between rounded-xl border px-3 py-2.5 ${marginBoxCls(previewMargin)}`}
+              >
+                <span className="text-sm font-semibold text-ink-700">Margin on this order</span>
+                <span className={`text-lg font-bold ${marginCls(previewMargin)}`}>
+                  {formatMargin(previewMargin)}
+                </span>
+              </div>
+            )}
+
+            {settleClosed && (
+              <div className="mt-4">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  Who received the money?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { value: 'rider' as OfficeReceiver, label: 'Received by me', sub: 'Cash in my hand', Icon: Bike },
+                      { value: 'company' as OfficeReceiver, label: 'Received by company', sub: 'Company has it', Icon: Building2 },
+                    ]
+                  ).map(({ value, label, sub, Icon }) => {
+                    const active = receivedBy === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        disabled={updatingId !== null}
+                        onClick={() => {
+                          setReceivedBy(value);
+                          setReceiverError('');
+                        }}
+                        className={`no-tap rounded-2xl border p-3 text-left transition-colors ${
+                          active ? 'border-brand-400 bg-brand-50' : 'border-ink-200 bg-white'
+                        }`}
+                      >
+                        <Icon size={18} className={active ? 'text-brand-600' : 'text-ink-400'} />
+                        <p className="mt-1.5 text-sm font-semibold text-ink-900">{label}</p>
+                        <p className="text-xs text-ink-400">{sub}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+                {receiverError && <p className="mt-1.5 text-xs text-danger-600">{receiverError}</p>}
+              </div>
+            )}
+
             <div className="mt-5 space-y-2.5">
               <PrimaryButton
                 loading={updatingId !== null}
                 disabled={updatingId !== null}
-                onClick={() => settleOpenDuty(amountDialogOrder)}
+                onClick={() => void confirmSettle()}
               >
-                Mark Settled
+                {settleClosed ? 'Save Settlement' : 'Mark Settled'}
               </PrimaryButton>
               <PrimaryButton
                 variant="secondary"
                 disabled={updatingId !== null}
-                onClick={() => setDialog({ kind: 'none' })}
+                onClick={closeDialog}
               >
                 Cancel
               </PrimaryButton>
@@ -431,12 +569,12 @@ export function PendingFromOfficeScreen() {
         </div>
       )}
 
-      {/* Bulk settle confirmation */}
+      {/* Settle today's orders in bulk */}
       <ConfirmDialog
         open={dialog.kind === 'confirm-bulk'}
-        title={`Settle all ${pending.length} orders?`}
-        description={`The office has paid you ${formatRsPlain(totalPending)} for all pending orders. Settled at restaurant amount. Settle individually to enter a different amount.`}
-        confirmLabel={`Settle All (${pending.length})`}
+        title={`Settle today's ${todaysPending.length} orders?`}
+        description={`The office has paid you ${formatRsPlain(todaysTotal)} for today's pending orders. They are settled at the restaurant amount. Older orders must be settled one by one.`}
+        confirmLabel={`Settle ${todaysPending.length}`}
         icon={<Check size={24} className="text-success-600" />}
         onConfirm={() => {
           void settleBulk();
@@ -444,18 +582,32 @@ export function PendingFromOfficeScreen() {
         onCancel={() => setDialog({ kind: 'none' })}
       />
 
-      {/* Bulk result note */}
+      {/* Bulk result */}
       <ConfirmDialog
-        open={dialog.kind === 'settled-at-restaurant-amount'}
-        title="Orders settled"
-        description={
-          dialog.kind === 'settled-at-restaurant-amount'
-            ? `${dialog.count} order${dialog.count === 1 ? '' : 's'} (${formatRsPlain(dialog.total)}) settled at restaurant amount. Settle individually to enter a different amount.`
-            : ''
-        }
-        confirmLabel="Done"
+        open={dialog.kind === 'bulk-result'}
+        title="Done"
+        description={dialog.kind === 'bulk-result' ? bulkResultText(dialog) : ''}
+        confirmLabel="OK"
         icon={<Check size={24} className="text-success-600" />}
         onConfirm={() => setDialog({ kind: 'none' })}
+        onCancel={() => setDialog({ kind: 'none' })}
+      />
+
+      {/* Undo a recorded settlement */}
+      <ConfirmDialog
+        open={dialog.kind === 'confirm-undo'}
+        title="Undo this settlement?"
+        description={
+          dialog.kind === 'confirm-undo'
+            ? `${dialog.order.orderNumber} goes back to pending. The recorded amount (${formatRsPlain(dialog.order.officeReceivedAmount ?? 0)}) and who received it will be removed.`
+            : ''
+        }
+        confirmLabel="Undo"
+        variant="danger"
+        icon={<Undo2 size={24} className="text-warning-600" />}
+        onConfirm={() => {
+          if (dialog.kind === 'confirm-undo') void undoSettle(dialog.order);
+        }}
         onCancel={() => setDialog({ kind: 'none' })}
       />
     </AppShell>
