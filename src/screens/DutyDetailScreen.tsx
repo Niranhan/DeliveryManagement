@@ -36,6 +36,8 @@ interface DbOrder {
   office_settlement_status: string | null;
   settled_at: string | null;
   settled_in_duty: boolean | null;
+  office_received_amount: number | null;
+  office_received_by: string | null;
   created_at: string;
   completed_at: string | null;
   duty_id: string;
@@ -123,6 +125,12 @@ export function DutyDetailScreen() {
                 : null,
             settledAt: row.settled_at,
             settledInDuty: row.settled_in_duty === true,
+            officeReceivedAmount:
+              row.office_received_amount == null ? null : Number(row.office_received_amount),
+            officeReceivedBy:
+              row.office_received_by === 'rider' || row.office_received_by === 'company'
+                ? row.office_received_by
+                : null,
             createdAt: row.created_at,
             completedAt: row.completed_at,
             dutyId: row.duty_id,
