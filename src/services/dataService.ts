@@ -23,6 +23,8 @@ interface DbOrder {
   office_settlement_status: string | null;
   settled_at: string | null;
   settled_in_duty: boolean | null;
+  office_received_amount: number | null;
+  office_received_by: string | null;
   created_at: string;
   completed_at: string | null;
   duty_id: string;
@@ -56,6 +58,12 @@ function mapOrder(row: DbOrder, restaurantName: string): Order {
         : null,
     settledAt: row.settled_at,
     settledInDuty: row.settled_in_duty === true,
+    officeReceivedAmount:
+      row.office_received_amount == null ? null : Number(row.office_received_amount),
+    officeReceivedBy:
+      row.office_received_by === 'rider' || row.office_received_by === 'company'
+        ? row.office_received_by
+        : null,
     createdAt: row.created_at,
     completedAt: row.completed_at,
     dutyId: row.duty_id,
@@ -337,13 +345,22 @@ export const orderService = {
   // Settled while duty is CLOSED: only the settlement fields change. No
   // collected amount is written, so the order stays outside that day's
   // collected totals.
-  async settleOfficeOrderAfterClose(id: string): Promise<boolean> {
+   // Settled while the duty is CLOSED: records how much the office gave and
+  // who received it. No collected amount is written, so the closed day's
+  // totals stay frozen. The database requires both values.
+  async settleOfficeOrderAfterClose(
+    id: string,
+    amountReceived: number,
+    receivedBy: OfficeReceiver,
+  ): Promise<boolean> {
     const userId = await requireUserId();
     const { data, error } = await supabase
       .from('orders')
       .update({
         office_settlement_status: 'settled',
         settled_at: new Date().toISOString(),
+        office_received_amount: amountReceived,
+        office_received_by: receivedBy,
       })
       .eq('id', id)
       .eq('user_id', userId)
