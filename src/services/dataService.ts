@@ -153,11 +153,14 @@ export const orderService = {
     restaurantName: string;
     paidToRestaurant: number;
     customerReference: string;
-    collectionMode: CollectionMode;
+       collectionMode: CollectionMode;
     dutyId: string;
+    // Passed in by the caller when it already knows the next number.
+    // If left out, the next number is read from the database as before.
+    orderNumber?: string;
   }): Promise<Order> {
     const userId = await requireUserId();
-    const orderNumber = await nextOrderNumber();
+    const orderNumber = input.orderNumber ?? (await nextOrderNumber());
 
     const base = {
       user_id: userId,
