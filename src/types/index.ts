@@ -165,3 +165,31 @@ export type MarginTone = 'negative' | 'positive' | 'zero';
 
 export const marginTone = (amount: number): MarginTone =>
   amount < 0 ? 'negative' : amount > 0 ? 'positive' : 'zero';
+
+export type OfficeReceiver = 'rider' | 'company';
+
+// Margin on an office order that the office paid after the duty closed:
+// what the office gave minus what the rider paid the restaurant.
+export const laterMarginOf = (
+  order: Pick<Order, 'officeReceivedAmount' | 'paidToRestaurant'>,
+): number | null =>
+  order.officeReceivedAmount == null
+    ? null
+    : order.officeReceivedAmount - order.paidToRestaurant;
+
+export const receiverLabel = (by: OfficeReceiver | null): string =>
+  by === 'company' ? 'company' : 'you';
+
+// The note shown in history for an order settled after its duty closed.
+export const laterSettlementNote = (order: Order): string | null => {
+  if (officeBadgeOf(order) !== 'settled-later' || !order.settledAt) return null;
+  const day = new Date(order.settledAt).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+  if (order.officeReceivedAmount == null) {
+    return `Settled by the office on ${day}, after the duty closed. The amount was not recorded.`;
+  }
+  const margin = order.officeReceivedAmount - order.paidToRestaurant;
+  return `Settled on ${day}, after the duty closed. The office gave ${formatRsPlain(order.officeReceivedAmount)}, received by ${receiverLabel(order.officeReceivedBy)}. You paid the restaurant ${formatRsPlain(order.paidToRestaurant)}, so the margin is ${formatMargin(margin)}.`;
+};
