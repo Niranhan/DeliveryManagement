@@ -1,6 +1,13 @@
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAppData } from '@/context/AppDataContext';
-import { marginOf, formatRsPlain, formatMargin, officeBadgeOf } from '@/types';
+import {
+  marginOf,
+  formatRsPlain,
+  formatMargin,
+  officeBadgeOf,
+  laterMarginOf,
+  laterSettlementNote,
+} from '@/types';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -86,10 +93,33 @@ export function OrderDetailsScreen() {
               </div>
             )}
 
-            {order.status === 'COMPLETED' && badge === 'settled-later' && (
-              <div className="rounded-xl bg-ink-50 px-3 py-2.5 text-sm text-ink-600">
-                Settled by the office after the duty closed: {formatRsPlain(order.paidToRestaurant)}. Not part of
-                that day's collected totals.
+                        {order.status === 'COMPLETED' && badge === 'settled-later' && (
+              <div className="space-y-2 rounded-xl bg-ink-50 px-3 py-3 text-sm text-ink-600">
+                {order.officeReceivedAmount != null && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span>Office gave</span>
+                      <span className="font-bold text-ink-900">
+                        {formatRsPlain(order.officeReceivedAmount)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Received by</span>
+                      <span className="font-semibold text-ink-900">
+                        {order.officeReceivedBy === 'company' ? 'Company' : 'You'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-ink-100 pt-2">
+                      <span className="font-semibold text-ink-700">Margin</span>
+                      <span className={`text-base font-bold ${marginCls(laterMarginOf(order) ?? 0)}`}>
+                        {formatMargin(laterMarginOf(order) ?? 0)}
+                      </span>
+                    </div>
+                  </>
+                )}
+                <p className="text-xs">
+                  {laterSettlementNote(order)} This is not part of that day's collected totals.
+                </p>
               </div>
             )}
 
