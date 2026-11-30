@@ -1,4 +1,4 @@
-import type { CollectionMode, Order, Restaurant } from '@/types';
+import type { CollectionMode, OfficeReceiver, Order, Restaurant } from '@/types';
 import { supabase } from '@/lib/supabase';
 import { requireUserId } from '@/lib/auth';
 
