@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useAppData } from '@/context/AppDataContext';
 import { computeStats } from '@/utils/stats';
@@ -41,27 +41,15 @@ export function HomeScreen() {
     return 'Good evening';
   })();
 
-  const [monthlyReport, setMonthlyReport] = useState<MonthlyReport | null>(null);
-  const [monthlyLoading, setMonthlyLoading] = useState(true);
-
-  useEffect(() => {
-    let mounted = true;
-    setMonthlyLoading(true);
-    monthlyReportService
-      .getForMonth(currentMonth())
-      .then((r) => {
-        if (mounted) setMonthlyReport(r);
-      })
-      .catch(() => {
-        if (mounted) setMonthlyReport(null);
-      })
-      .finally(() => {
-        if (mounted) setMonthlyLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
+   // The data provider already requested this at startup, so Home usually
+  // reads it from memory instead of waiting on a new request.
+  const monthlyQuery = useQuery({
+    queryKey: ['monthly', currentMonth()],
+    queryFn: () => monthlyReportService.getForMonth(currentMonth()),
+    retry: 1,
+  });
+  const monthlyReport: MonthlyReport | null = monthlyQuery.data ?? null;
+  const monthlyLoading = monthlyQuery.isLoading;
 
   const settlement =
     monthlyReport && monthlyReport.salary != null && monthlyReport.amountToReceive != null
