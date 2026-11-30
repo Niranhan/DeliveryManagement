@@ -32,6 +32,8 @@ export interface Order {
   officeSettlementStatus: OfficeSettlementStatus | null;
   settledAt: string | null;
   settledInDuty: boolean;
+  officeReceivedAmount: number | null;
+  officeReceivedBy: OfficeReceiver | null;
   createdAt: string;
   completedAt: string | null;
   dutyId: string;
