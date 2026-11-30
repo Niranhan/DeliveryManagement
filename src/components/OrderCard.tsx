@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react';
 import type { Order } from '@/types';
-import { formatRs, formatRsPlain, formatMargin, marginOf, officeBadgeOf } from '@/types';
+import {
+  formatRs,
+  formatRsPlain,
+  formatMargin,
+  marginOf,
+  officeBadgeOf,
+  laterMarginOf,
+  laterSettlementNote,
+} from '@/types';
 import { StatusBadge } from './ui/StatusBadge';
 import { OfficeBadge } from './ui/OfficeBadge';
 import type { OfficeBadgeDisplayState } from './ui/OfficeBadge';
@@ -39,7 +47,17 @@ export function OrderCard({
   const badge = badgeStateOf(order);
 
   if (variant === 'completed') {
-    const officeOnly = badge === 'pending' || badge === 'settled-later';
+    const later = badge === 'settled-later';
+    const laterMargin = later ? laterMarginOf(order) : null;
+    // Two columns when there is no amount to show: still pending, or an
+    // older settlement made before the amount was recorded.
+    const twoCol = badge === 'pending' || (later && laterMargin === null);
+    const shownAmount = later
+      ? (order.officeReceivedAmount ?? 0)
+      : (order.collectedFromCustomer ?? 0);
+    const shownMargin = later ? (laterMargin ?? 0) : margin;
+    const amountLabel = later ? 'Office gave' : badge === 'settled' ? 'Received' : 'Collected';
+
     return (
       <button onClick={onClick} className="no-tap w-full text-left">
         <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition-shadow active:shadow-card-hover">
@@ -58,7 +76,7 @@ export function OrderCard({
             <ChevronRight size={18} className="mt-1 shrink-0 text-ink-300" />
           </div>
 
-          {officeOnly ? (
+          {twoCol ? (
             <div className="mt-3 grid grid-cols-2 gap-2 border-t border-ink-100 pt-3">
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-ink-400">Paid</p>
@@ -84,18 +102,18 @@ export function OrderCard({
                 <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.paidToRestaurant)}</p>
               </div>
               <div>
-                <p className="text-[11px] uppercase tracking-wide text-ink-400">
-                  {badge === 'settled' ? 'Received' : 'Collected'}
-                </p>
-                <p className="text-sm font-semibold text-ink-700">
-                  {formatRsPlain(order.collectedFromCustomer ?? 0)}
-                </p>
+                <p className="text-[11px] uppercase tracking-wide text-ink-400">{amountLabel}</p>
+                <p className="text-sm font-semibold text-ink-700">{formatRsPlain(shownAmount)}</p>
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-ink-400">Margin</p>
-                <p className={`text-sm font-bold ${marginCls(margin)}`}>{formatMargin(margin)}</p>
+                <p className={`text-sm font-bold ${marginCls(shownMargin)}`}>{formatMargin(shownMargin)}</p>
               </div>
             </div>
+          )}
+
+          {later && (
+            <p className="mt-2 text-xs text-ink-500">{laterSettlementNote(order)}</p>
           )}
         </div>
       </button>
