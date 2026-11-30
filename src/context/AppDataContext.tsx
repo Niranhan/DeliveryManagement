@@ -1,10 +1,12 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Duty, Order, Restaurant } from '@/types';
 import type { CollectionMode } from '@/types';
 import { orderService, restaurantService } from '@/services/dataService';
 import { dutyService } from '@/services/dutyService';
+import { monthlyReportService } from '@/services/monthlyReportService';
+import { currentMonth } from '@/utils/month';
 
 interface AppDataContextValue {
   orders: Order[];
@@ -32,23 +34,55 @@ const AppDataContext = createContext<AppDataContextValue | undefined>(
   undefined,
 );
 
+// Next order number from the orders already in memory, so no request is
+// needed. The unique index on (user_id, order_number) is the safety net: if
+// another device took the same number, the insert is rejected and
+// dataService retries with a fresh number from the database.
+function nextOrderNumberFrom(orders: Order[]): string {
+  let highest = 0;
+  for (const o of orders) {
+    const n = Number.parseInt(o.orderNumber.replace('#', ''), 10);
+    if (Number.isFinite(n) && n > highest) highest = n;
+  }
+  return `#${String(highest + 1).padStart(3, '0')}`;
+}
+
+// The database refuses new orders on a closed duty. That means the duty we
+// remembered is out of date (it was closed from another device or tab).
+function isClosedDutyError(e: unknown): boolean {
+  const message = (e as { message?: string } | null)?.message ?? '';
+  return /closed duty/i.test(message);
+}
+
 export function AppDataProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
   const ordersQuery = useQuery({
     queryKey: ['orders'],
     queryFn: () => orderService.getAll(),
+    staleTime: 30_000,
   });
 
   const restaurantsQuery = useQuery({
     queryKey: ['restaurants'],
     queryFn: () => restaurantService.getAll(),
+    staleTime: 30_000,
   });
 
   const currentDutyQuery = useQuery({
     queryKey: ['currentDuty'],
     queryFn: () => dutyService.getCurrentDuty(),
+    staleTime: 30_000,
   });
+
+  // Start the monthly summary request now, in parallel with the other data,
+  // so the Home screen does not have to wait for it afterwards.
+  useEffect(() => {
+    void queryClient.prefetchQuery({
+      queryKey: ['monthly', currentMonth()],
+      queryFn: () => monthlyReportService.getForMonth(currentMonth()),
+    });
+  }, [queryClient]);
 
   const loading =
     ordersQuery.isLoading ||
@@ -69,20 +103,40 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   };
 
   const createOrder: AppDataContextValue['createOrder'] = async (input) => {
-    const duty = await dutyService.ensureOpenDuty();
+    // Use the open duty the app already knows. Only ask the database when
+    // there is none in memory (the first order of a new duty).
+    const cachedDuty = queryClient.getQueryData<Duty | null>(['currentDuty']) ?? null;
+    let duty: Duty =
+      cachedDuty && cachedDuty.status === 'OPEN'
+        ? cachedDuty
+        : await dutyService.ensureOpenDuty();
 
-    const order = await orderService.createOrder({
-      ...input,
-      dutyId: duty.id,
-    });
+    const cachedOrders = queryClient.getQueryData<Order[]>(['orders']) ?? [];
+    const orderNumber = nextOrderNumberFrom(cachedOrders);
+
+    let order: Order;
+    try {
+      order = await orderService.createOrder({
+        ...input,
+        dutyId: duty.id,
+        orderNumber,
+      });
+    } catch (e) {
+      // The remembered duty may be out of date. Ask the database for the
+      // real open duty and try once more.
+      if (!isClosedDutyError(e)) throw e;
+      duty = await dutyService.ensureOpenDuty();
+      order = await orderService.createOrder({
+        ...input,
+        dutyId: duty.id,
+        orderNumber,
+      });
+    }
 
     queryClient.setQueryData<Order[]>(['orders'], (prev) =>
       prev ? [order, ...prev] : [order],
     );
-
-    if (currentDutyQuery.data?.id !== duty.id) {
-      queryClient.setQueryData<Duty>(['currentDuty'], duty);
-    }
+    queryClient.setQueryData<Duty>(['currentDuty'], duty);
 
     return order;
   };
@@ -136,7 +190,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     try {
       const deleted = await orderService.deleteOrder(id);
       if (!deleted) {
-        // Guard rejected — the order was completed or removed elsewhere
+        // Guard rejected: the order was completed or removed elsewhere
         // between UI display and this call. Roll back the optimistic
         // removal and refresh from the server so the user sees truth.
         if (previous) queryClient.setQueryData<Order[]>(['orders'], previous);
