@@ -7,6 +7,16 @@ const rs = (n: number): string => `Rs. ${n.toLocaleString('en-IN')}`;
 const marginText = (n: number): string =>
   `${n < 0 ? '-' : '+'}Rs. ${Math.abs(n).toLocaleString('en-IN')}`;
 
+type RGB = [number, number, number];
+type Tone = 'plain' | 'good' | 'bad' | 'office';
+
+const toneStyle: Record<Tone, { fill: RGB; border: RGB; value: RGB }> = {
+  plain: { fill: [248, 249, 251], border: [220, 224, 230], value: [20, 20, 20] },
+  good: { fill: [240, 250, 244], border: [187, 228, 204], value: [22, 130, 60] },
+  bad: { fill: [254, 242, 242], border: [250, 202, 202], value: [200, 30, 30] },
+  office: { fill: [255, 248, 232], border: [245, 222, 170], value: [150, 90, 0] },
+};
+
 interface DutyReportData {
   duty: Duty;
   orders: Order[];
@@ -33,6 +43,13 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
       doc.addPage();
       y = 20;
     }
+  };
+  // Shortens text with ".." so it always fits the given width.
+  const fitText = (text: string, maxWidth: number): string => {
+    if (doc.getTextWidth(text) <= maxWidth) return text;
+    let t = text;
+    while (t.length > 1 && doc.getTextWidth(t + '..') > maxWidth) t = t.slice(0, -1);
+    return t + '..';
   };
 
   doc.setFont('helvetica', 'bold');
@@ -66,6 +83,7 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
   y += 2;
 
   doc.setDrawColor(220, 220, 220);
+  doc.setLineWidth(0.2);
   doc.line(margin, y, pageWidth - margin, y);
   y += 7;
 
@@ -85,81 +103,145 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     else negativeCount++;
   }
 
+  // ---------- Summary, drawn as boxes ----------
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.text('Summary', margin, y);
-  y += 6;
+  y += 5;
 
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'normal');
-  const summaryLines: { label: string; value: string; marginValue?: number }[] = [
-    { label: 'Total Orders', value: String(orders.length) },
-    { label: 'Completed Orders', value: String(completed.length) },
-    { label: 'Total Paid to Restaurants', value: rs(stats.totalPaid) },
-    { label: 'Total Collected', value: rs(stats.totalCollected) },
-    { label: 'Total Delivery Margin', value: marginText(stats.totalMargin), marginValue: stats.totalMargin },
-    { label: 'Office Pending (still owed to rider)', value: rs(stats.officeOwesMe) },
-    { label: 'Collected by Office (remaining to give)', value: rs(stats.officeCollected) },
-    { label: 'Positive-Margin Orders', value: String(positiveCount) },
-    { label: 'Negative-Margin Orders', value: String(negativeCount) },
-  ];
-  for (const line of summaryLines) {
-    doc.setTextColor(0, 0, 0);
-    doc.text(line.label, margin, y);
-    if (line.marginValue !== undefined) setMarginColor(line.marginValue);
-    doc.text(line.value, pageWidth - margin, y, { align: 'right' });
-    y += 5;
-  }
-  doc.setTextColor(0, 0, 0);
+  const BOX_H = 15;
+  const GAP = 3;
+  const drawBox = (
+    x: number,
+    top: number,
+    w: number,
+    label: string,
+    value: string,
+    tone: Tone = 'plain',
+  ) => {
+    const s = toneStyle[tone];
+    doc.setLineWidth(0.3);
+    doc.setFillColor(s.fill[0], s.fill[1], s.fill[2]);
+    doc.setDrawColor(s.border[0], s.border[1], s.border[2]);
+    doc.roundedRect(x, top, w, BOX_H, 2, 2, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(110, 110, 110);
+    doc.text(label.toUpperCase(), x + 3, top + 5.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(s.value[0], s.value[1], s.value[2]);
+    doc.text(value, x + 3, top + 12);
+  };
+
+  const w3 = (contentWidth - GAP * 2) / 3;
+  const w2 = (contentWidth - GAP) / 2;
+  const x3 = [margin, margin + w3 + GAP, margin + (w3 + GAP) * 2];
+  const x2 = [margin, margin + w2 + GAP];
+
+  // Row 1: order counts
+  drawBox(x3[0], y, w3, 'Total Orders', String(orders.length));
+  drawBox(x3[1], y, w3, 'Completed Orders', String(completed.length));
+  drawBox(x3[2], y, w3, 'Positive / Negative Orders', `${positiveCount} / ${negativeCount}`);
+  y += BOX_H + GAP;
+
+  // Row 2: money
+  const marginTone: Tone =
+    stats.totalMargin < 0 ? 'bad' : stats.totalMargin > 0 ? 'good' : 'plain';
+  drawBox(x3[0], y, w3, 'Total Paid to Restaurants', rs(stats.totalPaid));
+  drawBox(x3[1], y, w3, 'Total Collected', rs(stats.totalCollected));
+  drawBox(x3[2], y, w3, 'Total Delivery Margin', marginText(stats.totalMargin), marginTone);
+  y += BOX_H + GAP;
+
+  // Row 3: office
+  drawBox(
+    x2[0],
+    y,
+    w2,
+    'Office Pending (still owed to rider)',
+    rs(stats.officeOwesMe),
+    stats.officeOwesMe > 0 ? 'office' : 'plain',
+  );
+  drawBox(
+    x2[1],
+    y,
+    w2,
+    'Collected by Office · Remaining to Give',
+    rs(stats.officeCollected),
+    stats.officeCollected > 0 ? 'office' : 'plain',
+  );
+  y += BOX_H + 3;
+
   if (stats.officeCollected > 0) {
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(120, 120, 120);
-    doc.text(
+    const noteLines = doc.splitTextToSize(
       'Margin counts only orders where you received the money, so Paid minus Collected will not match it.',
-      margin,
-      y,
-    );
-    y += 4;
-    doc.setFontSize(10);
-    doc.setTextColor(0, 0, 0);
+      contentWidth,
+    ) as string[];
+    doc.text(noteLines, margin, y + 1);
+    y += noteLines.length * 3.6 + 1;
   }
-  y += 4;
+  y += 5;
 
+  // ---------- Order details, drawn as a real table ----------
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
+  doc.setTextColor(0, 0, 0);
   doc.text('Order Details', margin, y);
-  y += 6;
+  y += 4;
 
   const cols = ['Order', 'Restaurant', 'Paid', 'Collected', 'Margin'];
-  const colWidths = [0.16, 0.34, 0.16, 0.18, 0.16].map((w) => w * contentWidth);
+  const colW = [0.12, 0.38, 0.16, 0.18, 0.16].map((f) => f * contentWidth);
   const colX: number[] = [];
   let accX = margin;
-  for (let i = 0; i < colWidths.length; i++) {
+  for (const w of colW) {
     colX.push(accX);
-    accX += colWidths[i];
+    accX += w;
   }
+  const ROW_H = 7;
+  const PAD = 2;
+  const isRightCol = (i: number) => i >= 2;
+  // Text anchor inside a cell: left edge + padding, or right edge - padding.
+  const cellX = (i: number) => (isRightCol(i) ? colX[i] + colW[i] - PAD : colX[i] + PAD);
 
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setFillColor(245, 245, 245);
-  doc.rect(margin, y - 4, contentWidth, 7, 'F');
-  for (let i = 0; i < cols.length; i++) {
-    doc.text(cols[i], colX[i] + 1.5, y, { align: i >= 2 ? 'right' : 'left' });
-  }
-  y += 7;
+  const drawRowFrame = (top: number, fill: RGB | null) => {
+    doc.setLineWidth(0.2);
+    doc.setDrawColor(205, 209, 216);
+    if (fill) {
+      doc.setFillColor(fill[0], fill[1], fill[2]);
+      doc.rect(margin, top, contentWidth, ROW_H, 'FD');
+    } else {
+      doc.rect(margin, top, contentWidth, ROW_H, 'S');
+    }
+    for (let i = 1; i < colX.length; i++) {
+      doc.line(colX[i], top, colX[i], top + ROW_H);
+    }
+  };
 
-  doc.setFont('helvetica', 'normal');
-  for (const o of completed) {
-    ensureSpace(6);
+  const drawTableHeader = () => {
+    drawRowFrame(y, [236, 239, 244]);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(50, 50, 50);
+    cols.forEach((c, i) => {
+      doc.text(c, cellX(i), y + 4.7, { align: isRightCol(i) ? 'right' : 'left' });
+    });
+    y += ROW_H;
+  };
+  drawTableHeader();
+
+  completed.forEach((o, idx) => {
+    if (y + ROW_H > pageHeight - 15) {
+      doc.addPage();
+      y = 20;
+      drawTableHeader();
+    }
     const isOffice = o.collectionMode === 'office';
     const rowMargin = countedMargin(o);
     const received = o.officeReceivedAmount;
-    const nameMax = isOffice ? 18 : 24;
-    const name =
-      o.restaurantName.length > nameMax
-        ? o.restaurantName.slice(0, nameMax - 2) + '..'
-        : o.restaurantName;
 
     let collectedCell = 'Office';
     if (o.collectedFromCustomer != null) collectedCell = rs(o.collectedFromCustomer);
@@ -171,27 +253,31 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
       marginCell = `Owes ${o.paidToRestaurant.toLocaleString('en-IN')}`;
     } else if (received != null) marginCell = 'By office';
 
+    drawRowFrame(y, idx % 2 === 1 ? [249, 250, 252] : null);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    const prefix = isOffice ? '[Office] ' : '';
+    const available = colW[1] - PAD * 2 - doc.getTextWidth(prefix);
     const row = [
       o.orderNumber,
-      (isOffice ? '[Office] ' : '') + name,
+      prefix + fitText(o.restaurantName, available),
       rs(o.paidToRestaurant),
       collectedCell,
       marginCell,
     ];
-    for (let i = 0; i < row.length; i++) {
+    row.forEach((text, i) => {
       if (i === 4 && rowMargin !== null) setMarginColor(rowMargin);
       else doc.setTextColor(0, 0, 0);
-      doc.text(row[i], colX[i] + 1.5, y, { align: i >= 2 ? 'right' : 'left' });
-    }
+      doc.text(text, cellX(i), y + 4.7, { align: isRightCol(i) ? 'right' : 'left' });
+    });
     doc.setTextColor(0, 0, 0);
-    y += 5;
-    doc.setDrawColor(240, 240, 240);
-    doc.line(margin, y - 1, pageWidth - margin, y - 1);
-  }
+    y += ROW_H;
+  });
 
   // Money the company (office) received for orders the rider paid for.
   if (stats.officeCollectedOrders.length > 0) {
-    y += 4;
+    y += 6;
     ensureSpace(25);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
@@ -263,20 +349,15 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
 
   // Legend so anyone reading understands the office rows.
   y += 3;
-  ensureSpace(14);
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
+  const legendLines = doc.splitTextToSize(
+    '[Office] = customer paid the office. Owes = still pending from the office. By office = the company (office) received the money. Later = settled after the duty closed with no recorded amount, so it is not counted in any total.',
+    contentWidth,
+  ) as string[];
+  ensureSpace(legendLines.length * 3.6 + 4);
   doc.setTextColor(120, 120, 120);
-  doc.text(
-    '[Office] = customer paid the office. Owes = still pending from the office. By office = the company (office) received the money.',
-    margin,
-    y,
-  );
-  y += 4;
-  doc.text(
-    'Later = settled after the duty closed with no recorded amount, so it is not counted in any total.',
-    margin,
-    y,
-  );
+  doc.text(legendLines, margin, y);
 
   doc.setFontSize(8);
   doc.setTextColor(150, 150, 150);
