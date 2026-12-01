@@ -4,7 +4,7 @@ import { dutyService } from '@/services/dutyService';
 import { orderService } from '@/services/dataService';
 import type { Duty, Order } from '@/types';
 import { formatRsPlain, formatMargin } from '@/types';
-import { computeStats, computeLaterSettlements } from '@/utils/stats';
+import { computeStats } from '@/utils/stats';
 import { marginCls } from '@/utils/marginDisplay';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -35,8 +35,7 @@ export function DutyHistoryScreen() {
         if (!mounted) return;
         setDuties(closedDuties);
 
-        // Build the duty->orders index in a single O(n) pass over allOrders
-        // instead of an O(d*n) filter loop.
+        // Build the duty->orders index in a single pass over allOrders.
         const map = new Map<string, Order[]>();
         for (const d of closedDuties) map.set(d.id, []);
         for (const o of allOrders) {
@@ -98,11 +97,8 @@ export function DutyHistoryScreen() {
           <div className="space-y-3">
             {duties.map((duty) => {
               const orders = ordersByDuty.get(duty.id) ?? [];
-              // Same calculation as Home and Daily Summary.
+              // Same calculation as Duty Details and the PDF.
               const stats = computeStats(orders);
-              // Office orders the office paid after this duty closed.
-              const later = computeLaterSettlements(orders);
-              const laterRecorded = later.count - later.unrecorded;
               const rowDownloadError =
                 downloadError && downloadError.dutyId === duty.id ? downloadError.message : null;
 
@@ -163,30 +159,14 @@ export function DutyHistoryScreen() {
                     </div>
                   )}
 
-                  {later.count > 0 && (
-                    <div className="mt-2 rounded-xl bg-ink-50 px-3 py-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">
-                        Settled after close
+                  {stats.officeCollected > 0 && (
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-warning-50 px-3 py-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-warning-700">
+                        Collected by Office · Remaining to give
                       </p>
-                      {laterRecorded > 0 ? (
-                        <>
-                          <p className="mt-0.5 text-xs text-ink-600">
-                            {laterRecorded} order{laterRecorded === 1 ? '' : 's'} · office gave{' '}
-                            {formatRsPlain(later.received)} ·{' '}
-                            <span className={`font-bold ${marginCls(later.margin)}`}>
-                              margin {formatMargin(later.margin)}
-                            </span>
-                          </p>
-                          <p className="text-xs text-ink-400">
-                            By you {formatRsPlain(later.byRider)} · By company {formatRsPlain(later.byCompany)}
-                          </p>
-                        </>
-                      ) : (
-                        <p className="mt-0.5 text-xs text-ink-600">
-                          {later.count} order{later.count === 1 ? '' : 's'} (amount not recorded)
-                        </p>
-                      )}
-                      <p className="text-xs text-ink-400">Not included in the totals above.</p>
+                      <p className="shrink-0 text-sm font-bold text-warning-700">
+                        {formatRsPlain(stats.officeCollected)}
+                      </p>
                     </div>
                   )}
 
