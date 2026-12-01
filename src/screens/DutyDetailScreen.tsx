@@ -207,6 +207,34 @@ export function DutyDetailScreen() {
               )}
             </div>
 
+                 {stats.officeCollected > 0 && (
+              <div className="rounded-2xl border border-warning-200 bg-warning-50 p-4 shadow-card">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-warning-700">
+                  Collected by Office · Remaining to give
+                </p>
+                <p className="mt-1 text-xl font-bold text-warning-700">
+                  {formatRsPlain(stats.officeCollected)}
+                </p>
+                <div className="mt-3 space-y-1.5 border-t border-warning-200 pt-3">
+                  {stats.officeCollectedOrders.map((o) => (
+                    <div key={o.id} className="flex items-center justify-between gap-2 text-sm">
+                      <span className="min-w-0 truncate text-ink-700">
+                        {o.orderNumber} · {o.restaurantName}
+                      </span>
+                      <span className="shrink-0 font-semibold text-ink-900">
+                        {formatRsPlain(o.officeReceivedAmount ?? 0)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-warning-600">
+                  You paid the restaurant for these orders, but the company (office) received the
+                  customer's money. They count in Paid only. Margin counts only orders where you received
+                  the money, so Paid minus Collected will not match it.
+                </p>
+              </div>
+            )}
+
             <div>
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">
                 Orders ({orders.length})
