@@ -100,7 +100,9 @@ export function DutyHistoryScreen() {
               const orders = ordersByDuty.get(duty.id) ?? [];
               // Same calculation as Home and Daily Summary.
               const stats = computeStats(orders);
+              // Office orders the office paid after this duty closed.
               const later = computeLaterSettlements(orders);
+              const laterRecorded = later.count - later.unrecorded;
               const rowDownloadError =
                 downloadError && downloadError.dutyId === duty.id ? downloadError.message : null;
 
@@ -149,6 +151,7 @@ export function DutyHistoryScreen() {
                       </p>
                     </div>
                   </div>
+
                   {stats.officeOwesMe > 0 && (
                     <div className="mt-2 flex items-center justify-between rounded-xl bg-warning-50 px-3 py-2">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-warning-700">
@@ -157,6 +160,33 @@ export function DutyHistoryScreen() {
                       <p className="text-sm font-bold text-warning-700">
                         {formatRsPlain(stats.officeOwesMe)}
                       </p>
+                    </div>
+                  )}
+
+                  {later.count > 0 && (
+                    <div className="mt-2 rounded-xl bg-ink-50 px-3 py-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">
+                        Settled after close
+                      </p>
+                      {laterRecorded > 0 ? (
+                        <>
+                          <p className="mt-0.5 text-xs text-ink-600">
+                            {laterRecorded} order{laterRecorded === 1 ? '' : 's'} · office gave{' '}
+                            {formatRsPlain(later.received)} ·{' '}
+                            <span className={`font-bold ${marginCls(later.margin)}`}>
+                              margin {formatMargin(later.margin)}
+                            </span>
+                          </p>
+                          <p className="text-xs text-ink-400">
+                            By you {formatRsPlain(later.byRider)} · By company {formatRsPlain(later.byCompany)}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="mt-0.5 text-xs text-ink-600">
+                          {later.count} order{later.count === 1 ? '' : 's'} (amount not recorded)
+                        </p>
+                      )}
+                      <p className="text-xs text-ink-400">Not included in the totals above.</p>
                     </div>
                   )}
 
