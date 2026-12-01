@@ -4,7 +4,7 @@ import { dutyService } from '@/services/dutyService';
 import { orderService } from '@/services/dataService';
 import type { Duty, Order } from '@/types';
 import { formatRsPlain, formatMargin } from '@/types';
-import { computeStats } from '@/utils/stats';
+import { computeStats, computeLaterSettlements } from '@/utils/stats';
 import { marginCls } from '@/utils/marginDisplay';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -100,6 +100,7 @@ export function DutyHistoryScreen() {
               const orders = ordersByDuty.get(duty.id) ?? [];
               // Same calculation as Home and Daily Summary.
               const stats = computeStats(orders);
+              const later = computeLaterSettlements(orders);
               const rowDownloadError =
                 downloadError && downloadError.dutyId === duty.id ? downloadError.message : null;
 
