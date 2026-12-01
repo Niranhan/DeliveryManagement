@@ -1,5 +1,6 @@
 import type { Duty, Order, User, MonthlyReport } from '@/types';
-import { marginOf } from '@/types';
+import { marginOf, laterMarginOf, laterSettlementNote } from '@/types';
+import { computeLaterSettlements } from '@/utils/stats';
 import { formatMonthLabel } from '@/utils/month';
 
 const rs = (n: number): string => `Rs. ${n.toLocaleString('en-IN')}`;
@@ -85,6 +86,8 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     }
   }
   const totalMargin = totalCollected - totalPaid;
+  const later = computeLaterSettlements(orders);
+  const laterRecorded = later.count - later.unrecorded;
 
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
@@ -105,6 +108,19 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     { label: 'Positive-Margin Orders', value: String(positiveCount) },
     { label: 'Negative-Margin Orders', value: String(negativeCount) },
   ];
+  if (laterRecorded > 0) {
+    // Not part of the day's totals above: shown as separate lines.
+    summaryLines.splice(
+      7,
+      0,
+      { label: 'Office Gave (settled after close)', value: rs(later.received) },
+      {
+        label: 'Margin From Later Settlements',
+        value: marginText(later.margin),
+        marginValue: later.margin,
+      },
+    );
+  }
   for (const line of summaryLines) {
     doc.setTextColor(0, 0, 0);
     doc.text(line.label, margin, y);
@@ -181,7 +197,62 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     doc.line(margin, y - 1, pageWidth - margin, y - 1);
   }
 
-  // Legend so the rider (or anyone reading) understands the office rows.
+  // Office orders the office paid after this duty closed, each with a note
+  // of what happened. Generated from the current records, so a report
+  // downloaded later includes settlements made after the duty closed.
+  const laterOrders = completed.filter(
+    (o) =>
+      o.collectionMode === 'office' &&
+      o.officeSettlementStatus === 'settled' &&
+      !o.settledInDuty,
+  );
+  if (laterOrders.length > 0) {
+    y += 4;
+    if (y > pageHeight - 35) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(0, 0, 0);
+    doc.text('Settled After the Duty Closed', margin, y);
+    y += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(120, 120, 120);
+    doc.text(
+      "These are not part of this day's Paid, Collected and Margin totals.",
+      margin,
+      y,
+    );
+    y += 5;
+
+    doc.setFontSize(9);
+    for (const o of laterOrders) {
+      const m = laterMarginOf(o);
+      const lines = doc.splitTextToSize(laterSettlementNote(o) ?? '', contentWidth) as string[];
+      const needed = 5 + lines.length * 4 + 3;
+      if (y + needed > pageHeight - 15) {
+        doc.addPage();
+        y = 20;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0, 0, 0);
+      doc.text(`${o.orderNumber}  ${o.restaurantName}`, margin, y);
+      if (m !== null) {
+        setMarginColor(m);
+        doc.text(`Margin ${marginText(m)}`, pageWidth - margin, y, { align: 'right' });
+      }
+      y += 4.5;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(90, 90, 90);
+      doc.text(lines, margin, y);
+      y += lines.length * 4 + 3;
+    }
+    doc.setTextColor(0, 0, 0);
+  }
+
+  // Legend so anyone reading understands the office rows.
   y += 3;
   if (y > pageHeight - 25) {
     doc.addPage();
@@ -196,7 +267,7 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
   );
   y += 4;
   doc.text(
-    'Owes = still pending from the office. Later = settled by the office after the duty closed.',
+    'Owes = still pending from the office. Later = paid by the office after the duty closed (details above).',
     margin,
     y,
   );
@@ -268,6 +339,20 @@ export async function generateMonthlyReportPdf({ report, user }: MonthlyReportDa
     deliveryLines.push(
       { label: 'Office Pending (still owed to rider)', value: rs(report.officePending) },
       { label: 'Office Settled After Close', value: rs(report.officeSettled) },
+    );
+  }
+  if (report.laterOrders > 0) {
+    // Paid by the office this month for orders whose duty had already closed.
+    deliveryLines.push(
+      { label: 'Office Orders Paid This Month (settled later)', value: String(report.laterOrders) },
+      { label: 'Office Gave', value: rs(report.laterReceived) },
+      { label: 'Received by You', value: rs(report.laterByRider) },
+      { label: 'Received by Company', value: rs(report.laterByCompany) },
+      {
+        label: 'Margin From Later Settlements',
+        value: marginText(report.laterMargin),
+        marginValue: report.laterMargin,
+      },
     );
   }
   for (const line of deliveryLines) {
