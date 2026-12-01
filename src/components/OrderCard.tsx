@@ -94,7 +94,7 @@ export function OrderCard({
                 <p className="text-[11px] uppercase tracking-wide text-ink-400">Paid</p>
                 <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.paidToRestaurant)}</p>
               </div>
-                <div>
+               <div>
                 <p className="text-[11px] uppercase tracking-wide text-ink-400">{rightLabel}</p>
                 <p className={`text-sm font-bold ${rightCls}`}>{formatRsPlain(rightValue)}</p>
               </div>
