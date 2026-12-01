@@ -1,6 +1,6 @@
 import type { Duty, Order, User, MonthlyReport } from '@/types';
-import { marginOf, laterMarginOf, laterSettlementNote } from '@/types';
-import { computeLaterSettlements } from '@/utils/stats';
+import { marginOf, laterMarginOf, laterSettlementNote, isOfficeSettledLater } from '@/types';
+import { computeStats } from '@/utils/stats';
 import { formatMonthLabel } from '@/utils/month';
 
 const rs = (n: number): string => `Rs. ${n.toLocaleString('en-IN')}`;
@@ -27,6 +27,12 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     if (n < 0) doc.setTextColor(200, 30, 30);
     else if (n > 0) doc.setTextColor(22, 130, 60);
     else doc.setTextColor(0, 0, 0);
+  };
+  const ensureSpace = (needed: number) => {
+    if (y + needed > pageHeight - 15) {
+      doc.addPage();
+      y = 20;
+    }
   };
 
   doc.setFont('helvetica', 'bold');
@@ -64,30 +70,20 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
   y += 7;
 
   const completed = orders.filter((o) => o.status === 'COMPLETED');
+  // Same calculation as Duty Details and Duty History.
+  const stats = computeStats(orders);
 
-  // "Normal" money = orders with a collected amount (rider orders AND office
-  // orders the office paid before the duty closed). Office orders without a
-  // collected amount are tracked separately and never counted as a loss.
-  let totalPaid = 0;
-  let totalCollected = 0;
-  let officePending = 0;
-  let officeSettledLater = 0;
+  // Margin of one order, only when the rider received the money.
+  const countedMargin = (o: Order): number | null =>
+    o.collectedFromCustomer != null ? marginOf(o) : laterMarginOf(o);
   let positiveCount = 0;
   let negativeCount = 0;
   for (const o of completed) {
-    if (o.collectedFromCustomer != null) {
-      totalPaid += o.paidToRestaurant;
-      totalCollected += o.collectedFromCustomer;
-      if (marginOf(o) >= 0) positiveCount++;
-      else negativeCount++;
-    } else if (o.collectionMode === 'office') {
-      if (o.officeSettlementStatus === 'pending') officePending += o.paidToRestaurant;
-      else if (o.officeSettlementStatus === 'settled') officeSettledLater += o.paidToRestaurant;
-    }
+    const m = countedMargin(o);
+    if (m === null) continue;
+    if (m >= 0) positiveCount++;
+    else negativeCount++;
   }
-  const totalMargin = totalCollected - totalPaid;
-  const later = computeLaterSettlements(orders);
-  const laterRecorded = later.count - later.unrecorded;
 
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
@@ -100,27 +96,14 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
   const summaryLines: { label: string; value: string; marginValue?: number }[] = [
     { label: 'Total Orders', value: String(orders.length) },
     { label: 'Completed Orders', value: String(completed.length) },
-    { label: 'Total Paid to Restaurants', value: rs(totalPaid) },
-    { label: 'Total Collected', value: rs(totalCollected) },
-    { label: 'Total Delivery Margin', value: marginText(totalMargin), marginValue: totalMargin },
-    { label: 'Office Pending (still owed to rider)', value: rs(officePending) },
-    { label: 'Office Settled After Close', value: rs(officeSettledLater) },
+    { label: 'Total Paid to Restaurants', value: rs(stats.totalPaid) },
+    { label: 'Total Collected', value: rs(stats.totalCollected) },
+    { label: 'Total Delivery Margin', value: marginText(stats.totalMargin), marginValue: stats.totalMargin },
+    { label: 'Office Pending (still owed to rider)', value: rs(stats.officeOwesMe) },
+    { label: 'Collected by Office (remaining to give)', value: rs(stats.officeCollected) },
     { label: 'Positive-Margin Orders', value: String(positiveCount) },
     { label: 'Negative-Margin Orders', value: String(negativeCount) },
   ];
-  if (laterRecorded > 0) {
-    // Not part of the day's totals above: shown as separate lines.
-    summaryLines.splice(
-      7,
-      0,
-      { label: 'Office Gave (settled after close)', value: rs(later.received) },
-      {
-        label: 'Margin From Later Settlements',
-        value: marginText(later.margin),
-        marginValue: later.margin,
-      },
-    );
-  }
   for (const line of summaryLines) {
     doc.setTextColor(0, 0, 0);
     doc.text(line.label, margin, y);
@@ -129,6 +112,18 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     y += 5;
   }
   doc.setTextColor(0, 0, 0);
+  if (stats.officeCollected > 0) {
+    doc.setFontSize(8);
+    doc.setTextColor(120, 120, 120);
+    doc.text(
+      'Margin counts only orders where you received the money, so Paid minus Collected will not match it.',
+      margin,
+      y,
+    );
+    y += 4;
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0);
+  }
   y += 4;
 
   doc.setFont('helvetica', 'bold');
@@ -156,38 +151,35 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
 
   doc.setFont('helvetica', 'normal');
   for (const o of completed) {
-    if (y > pageHeight - 15) {
-      doc.addPage();
-      y = 20;
-    }
+    ensureSpace(6);
     const isOffice = o.collectionMode === 'office';
-    const hasAmount = o.collectedFromCustomer != null;
+    const rowMargin = countedMargin(o);
+    const received = o.officeReceivedAmount;
     const nameMax = isOffice ? 18 : 24;
     const name =
       o.restaurantName.length > nameMax
         ? o.restaurantName.slice(0, nameMax - 2) + '..'
         : o.restaurantName;
 
-    let marginCell: string;
-    let marginValue: number | null = null;
-    if (hasAmount) {
-      marginValue = marginOf(o);
-      marginCell = marginText(marginValue);
-    } else if (o.officeSettlementStatus === 'pending') {
+    let collectedCell = 'Office';
+    if (o.collectedFromCustomer != null) collectedCell = rs(o.collectedFromCustomer);
+    else if (rowMargin !== null && received != null) collectedCell = rs(received);
+
+    let marginCell = 'Later';
+    if (rowMargin !== null) marginCell = marginText(rowMargin);
+    else if (o.officeSettlementStatus === 'pending') {
       marginCell = `Owes ${o.paidToRestaurant.toLocaleString('en-IN')}`;
-    } else {
-      marginCell = 'Later';
-    }
+    } else if (received != null) marginCell = 'By office';
 
     const row = [
       o.orderNumber,
       (isOffice ? '[Office] ' : '') + name,
       rs(o.paidToRestaurant),
-      hasAmount ? rs(o.collectedFromCustomer as number) : 'Office',
+      collectedCell,
       marginCell,
     ];
     for (let i = 0; i < row.length; i++) {
-      if (i === 4 && marginValue !== null) setMarginColor(marginValue);
+      if (i === 4 && rowMargin !== null) setMarginColor(rowMargin);
       else doc.setTextColor(0, 0, 0);
       doc.text(row[i], colX[i] + 1.5, y, { align: i >= 2 ? 'right' : 'left' });
     }
@@ -197,51 +189,68 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
     doc.line(margin, y - 1, pageWidth - margin, y - 1);
   }
 
-  // Office orders the office paid after this duty closed, each with a note
-  // of what happened. Generated from the current records, so a report
-  // downloaded later includes settlements made after the duty closed.
-  const laterOrders = completed.filter(
-    (o) =>
-      o.collectionMode === 'office' &&
-      o.officeSettlementStatus === 'settled' &&
-      !o.settledInDuty,
-  );
+  // Money the company (office) received for orders the rider paid for.
+  if (stats.officeCollectedOrders.length > 0) {
+    y += 4;
+    ensureSpace(25);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(0, 0, 0);
+    doc.text('Collected by Office (Remaining to Give)', margin, y);
+    y += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(120, 120, 120);
+    doc.text(
+      'You paid the restaurant for these orders. The company (office) received the money, so they are in Paid only.',
+      margin,
+      y,
+    );
+    y += 5;
+    doc.setFontSize(9);
+    for (const o of stats.officeCollectedOrders) {
+      ensureSpace(6);
+      doc.setTextColor(0, 0, 0);
+      doc.text(`${o.orderNumber}  ${o.restaurantName}`, margin, y);
+      doc.text(rs(o.officeReceivedAmount ?? 0), pageWidth - margin, y, { align: 'right' });
+      y += 5;
+    }
+    ensureSpace(8);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 0, 0);
+    doc.text('Total', margin, y);
+    doc.text(rs(stats.officeCollected), pageWidth - margin, y, { align: 'right' });
+    y += 5;
+    doc.setFont('helvetica', 'normal');
+  }
+
+  // A note of what happened for every order the office paid after this
+  // duty closed. Generated from the current records, so a report downloaded
+  // later includes settlements made after the duty closed.
+  const laterOrders = completed.filter((o) => isOfficeSettledLater(o));
   if (laterOrders.length > 0) {
     y += 4;
-    if (y > pageHeight - 35) {
-      doc.addPage();
-      y = 20;
-    }
+    ensureSpace(25);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(0, 0, 0);
     doc.text('Settled After the Duty Closed', margin, y);
     y += 5;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(120, 120, 120);
-    doc.text(
-      "These are not part of this day's Paid, Collected and Margin totals.",
-      margin,
-      y,
-    );
-    y += 5;
-
     doc.setFontSize(9);
     for (const o of laterOrders) {
       const m = laterMarginOf(o);
       const lines = doc.splitTextToSize(laterSettlementNote(o) ?? '', contentWidth) as string[];
-      const needed = 5 + lines.length * 4 + 3;
-      if (y + needed > pageHeight - 15) {
-        doc.addPage();
-        y = 20;
-      }
+      ensureSpace(5 + lines.length * 4 + 3);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(0, 0, 0);
       doc.text(`${o.orderNumber}  ${o.restaurantName}`, margin, y);
       if (m !== null) {
         setMarginColor(m);
         doc.text(`Margin ${marginText(m)}`, pageWidth - margin, y, { align: 'right' });
+      } else if (o.officeReceivedBy === 'company' && o.officeReceivedAmount != null) {
+        doc.setTextColor(90, 90, 90);
+        doc.text('Paid only', pageWidth - margin, y, { align: 'right' });
       }
       y += 4.5;
       doc.setFont('helvetica', 'normal');
@@ -254,20 +263,17 @@ export async function generateDutyReportPdf({ duty, orders, user }: DutyReportDa
 
   // Legend so anyone reading understands the office rows.
   y += 3;
-  if (y > pageHeight - 25) {
-    doc.addPage();
-    y = 20;
-  }
+  ensureSpace(14);
   doc.setFontSize(8);
   doc.setTextColor(120, 120, 120);
   doc.text(
-    '[Office] = customer paid the office. A Collected amount means the office paid you before the duty closed.',
+    '[Office] = customer paid the office. Owes = still pending from the office. By office = the company (office) received the money.',
     margin,
     y,
   );
   y += 4;
   doc.text(
-    'Owes = still pending from the office. Later = paid by the office after the duty closed (details above).',
+    'Later = settled after the duty closed with no recorded amount, so it is not counted in any total.',
     margin,
     y,
   );
@@ -336,24 +342,16 @@ export async function generateMonthlyReportPdf({ report, user }: MonthlyReportDa
     { label: 'Delivery Margin', value: marginText(report.deliveryMargin), marginValue: report.deliveryMargin },
   ];
   if (report.officeOrders > 0) {
-    deliveryLines.push(
-      { label: 'Office Pending (still owed to rider)', value: rs(report.officePending) },
-      { label: 'Office Settled After Close', value: rs(report.officeSettled) },
-    );
+    deliveryLines.push({
+      label: 'Office Pending (still owed to rider)',
+      value: rs(report.officePending),
+    });
   }
-  if (report.laterOrders > 0) {
-    // Paid by the office this month for orders whose duty had already closed.
-    deliveryLines.push(
-      { label: 'Office Orders Paid This Month (settled later)', value: String(report.laterOrders) },
-      { label: 'Office Gave', value: rs(report.laterReceived) },
-      { label: 'Received by You', value: rs(report.laterByRider) },
-      { label: 'Received by Company', value: rs(report.laterByCompany) },
-      {
-        label: 'Margin From Later Settlements',
-        value: marginText(report.laterMargin),
-        marginValue: report.laterMargin,
-      },
-    );
+  if (report.officeCollectedOrders > 0) {
+    deliveryLines.push({
+      label: 'Collected by Office (remaining to give)',
+      value: rs(report.officeCollected),
+    });
   }
   for (const line of deliveryLines) {
     doc.setTextColor(0, 0, 0);
@@ -363,6 +361,18 @@ export async function generateMonthlyReportPdf({ report, user }: MonthlyReportDa
     y += 5;
   }
   doc.setTextColor(0, 0, 0);
+  if (report.officeCollectedOrders > 0) {
+    doc.setFontSize(8);
+    doc.setTextColor(120, 120, 120);
+    doc.text(
+      'Margin counts only orders where you received the money. Orders the company (office) received are in Paid only.',
+      margin,
+      y,
+    );
+    y += 4;
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0);
+  }
   y += 4;
 
   doc.setFont('helvetica', 'bold');
