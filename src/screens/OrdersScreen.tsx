@@ -55,9 +55,19 @@ export function OrdersScreen() {
         <div className="mt-2.5">
           <MarginStatCard label="Total Margin" amount={stats.totalMargin} />
         </div>
-        {stats.officeOwesMe > 0 && (
+            {stats.officeOwesMe > 0 && (
           <div className="mt-2.5">
             <StatCard label="Office Owes Me" value={formatRsPlain(stats.officeOwesMe)} tone="warning" emphasis />
+          </div>
+        )}
+        {stats.officeCollected > 0 && (
+          <div className="mt-2.5">
+            <StatCard
+              label="Collected by Office · Remaining to give"
+              value={formatRsPlain(stats.officeCollected)}
+              tone="warning"
+              emphasis
+            />
           </div>
         )}
       </div>
