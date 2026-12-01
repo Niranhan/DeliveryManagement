@@ -104,6 +104,11 @@ export interface MonthlyReport {
   officePending: number;
   officeSettled: number;
   officePendingOrders: number;
+  laterOrders: number;
+  laterReceived: number;
+  laterMargin: number;
+  laterByRider: number;
+  laterByCompany: number;
 }
 
 export const marginOf = (
