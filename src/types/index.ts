@@ -104,11 +104,8 @@ export interface MonthlyReport {
   officePending: number;
   officeSettled: number;
   officePendingOrders: number;
-  laterOrders: number;
-  laterReceived: number;
-  laterMargin: number;
-  laterByRider: number;
-  laterByCompany: number;
+  officeCollected: number;
+  officeCollectedOrders: number;
 }
 
 export const marginOf = (
@@ -173,17 +170,16 @@ export const marginTone = (amount: number): MarginTone =>
 
 export type OfficeReceiver = 'rider' | 'company';
 
-// Margin on an office order that the office paid after the duty closed:
-// what the office gave minus what the rider paid the restaurant.
+// Margin on an office order the office paid after the duty closed.
+// It exists only when the rider received the money: what the office gave
+// him minus what he paid the restaurant. When the company (office)
+// received the money, the rider has no margin on that order.
 export const laterMarginOf = (
-  order: Pick<Order, 'officeReceivedAmount' | 'paidToRestaurant'>,
-): number | null =>
-  order.officeReceivedAmount == null
-    ? null
-    : order.officeReceivedAmount - order.paidToRestaurant;
-
-export const receiverLabel = (by: OfficeReceiver | null): string =>
-  by === 'company' ? 'company' : 'you';
+  order: Pick<Order, 'officeReceivedAmount' | 'officeReceivedBy' | 'paidToRestaurant'>,
+): number | null => {
+  if (order.officeReceivedAmount == null || order.officeReceivedBy === 'company') return null;
+  return order.officeReceivedAmount - order.paidToRestaurant;
+};
 
 // The note shown in history for an order settled after its duty closed.
 export const laterSettlementNote = (order: Order): string | null => {
@@ -192,9 +188,14 @@ export const laterSettlementNote = (order: Order): string | null => {
     month: 'short',
     day: 'numeric',
   });
+  const paid = formatRsPlain(order.paidToRestaurant);
   if (order.officeReceivedAmount == null) {
-    return `Settled by the office on ${day}, after the duty closed. The amount was not recorded.`;
+    return `Settled by the office on ${day}, after the duty closed. The amount was not recorded, so it is not counted in any total.`;
+  }
+  const amount = formatRsPlain(order.officeReceivedAmount);
+  if (order.officeReceivedBy === 'company') {
+    return `Settled on ${day}, after the duty closed. The company (office) received ${amount}. You paid the restaurant ${paid}, so this order is counted in Paid only. The ${amount} is listed under Collected by Office.`;
   }
   const margin = order.officeReceivedAmount - order.paidToRestaurant;
-  return `Settled on ${day}, after the duty closed. The office gave ${formatRsPlain(order.officeReceivedAmount)}, received by ${receiverLabel(order.officeReceivedBy)}. You paid the restaurant ${formatRsPlain(order.paidToRestaurant)}, so the margin is ${formatMargin(margin)}.`;
+  return `Settled on ${day}, after the duty closed. The office gave you ${amount}. You paid the restaurant ${paid}, so the margin is ${formatMargin(margin)}. Counted in Paid, Collected and Margin.`;
 };
