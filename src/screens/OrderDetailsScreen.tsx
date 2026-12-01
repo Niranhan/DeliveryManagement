@@ -93,33 +93,31 @@ export function OrderDetailsScreen() {
               </div>
             )}
 
-                        {order.status === 'COMPLETED' && badge === 'settled-later' && (
+                                   {order.status === 'COMPLETED' && badge === 'settled-later' && (
               <div className="space-y-2 rounded-xl bg-ink-50 px-3 py-3 text-sm text-ink-600">
                 {order.officeReceivedAmount != null && (
                   <>
                     <div className="flex items-center justify-between">
-                      <span>Office gave</span>
+                      <span>
+                        {order.officeReceivedBy === 'company'
+                          ? 'Company (office) received'
+                          : 'Office gave you'}
+                      </span>
                       <span className="font-bold text-ink-900">
                         {formatRsPlain(order.officeReceivedAmount)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span>Received by</span>
-                      <span className="font-semibold text-ink-900">
-                        {order.officeReceivedBy === 'company' ? 'Company' : 'You'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between border-t border-ink-100 pt-2">
-                      <span className="font-semibold text-ink-700">Margin</span>
-                      <span className={`text-base font-bold ${marginCls(laterMarginOf(order) ?? 0)}`}>
-                        {formatMargin(laterMarginOf(order) ?? 0)}
-                      </span>
-                    </div>
+                    {laterMarginOf(order) !== null && (
+                      <div className="flex items-center justify-between border-t border-ink-100 pt-2">
+                        <span className="font-semibold text-ink-700">Margin</span>
+                        <span className={`text-base font-bold ${marginCls(laterMarginOf(order) ?? 0)}`}>
+                          {formatMargin(laterMarginOf(order) ?? 0)}
+                        </span>
+                      </div>
+                    )}
                   </>
                 )}
-                <p className="text-xs">
-                  {laterSettlementNote(order)} This is not part of that day's collected totals.
-                </p>
+                <p className="text-xs">{laterSettlementNote(order)}</p>
               </div>
             )}
 
