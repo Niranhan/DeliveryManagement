@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { monthlyReportService } from '@/services/monthlyReportService';
 import type { MonthlyReport } from '@/types';
-import { formatRsPlain } from '@/types';
+import { formatRsPlain, formatMargin } from '@/types';
+import { marginCls } from '@/utils/marginDisplay';
 import { currentMonth } from '@/utils/month';
 import { AppShell } from '@/components/layout/AppShell';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -95,6 +96,45 @@ export function MonthlyOverviewScreen() {
                 </div>
               )}
             </div>
+
+            {report.laterOrders > 0 && (
+              <div>
+                <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  Office Orders Paid This Month (settled later)
+                </h2>
+                <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
+                  <div className="space-y-1.5 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink-500">Orders</span>
+                      <span className="font-semibold text-ink-900">{report.laterOrders}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink-500">Office gave</span>
+                      <span className="font-semibold text-ink-900">{formatRsPlain(report.laterReceived)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink-500">Received by you</span>
+                      <span className="font-semibold text-ink-900">{formatRsPlain(report.laterByRider)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink-500">Received by company</span>
+                      <span className="font-semibold text-ink-900">{formatRsPlain(report.laterByCompany)}</span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-ink-100 pt-1.5">
+                      <span className="font-semibold text-ink-700">Margin</span>
+                      <span className={`font-bold ${marginCls(report.laterMargin)}`}>
+                        {formatMargin(report.laterMargin)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <p className="mt-1.5 text-xs text-ink-400">
+                  These orders were paid by the office after their duty had closed. They are counted in the
+                  month they were paid, so months you have already reported never change. Delivery Margin above
+                  does not include them.
+                </p>
+              </div>
+            )}
 
             <div>
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">Salary Settlement</h2>
