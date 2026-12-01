@@ -141,18 +141,15 @@ export function PendingFromOfficeScreen() {
     const { order, dutyStatus } = dialog;
 
     const amt = Number(amountInput);
-    if (!amountInput.trim() || Number.isNaN(amt) || amt < 0) {
+    const amountBad = !amountInput.trim() || Number.isNaN(amt) || amt < 0;
+    const receiverMissing = dutyStatus === 'CLOSED' && receivedBy == null;
+    if (amountBad) {
       setAmountError(
-        dutyStatus === 'OPEN'
-          ? 'Enter the amount received from the office.'
-          : 'Enter how much the office gave you.',
+        dutyStatus === 'OPEN' ? 'Enter the amount received from the office.' : 'Enter the amount.',
       );
-      return;
     }
-    if (dutyStatus === 'CLOSED' && receivedBy == null) {
-      setReceiverError('Choose who received the money.');
-      return;
-    }
+    if (receiverMissing) setReceiverError('Choose who received the money.');
+    if (amountBad || receiverMissing) return;
 
     setUpdatingId(order.id);
     setError('');
@@ -248,8 +245,18 @@ export function PendingFromOfficeScreen() {
   const settleClosed = dialog.kind === 'settle' && dialog.dutyStatus === 'CLOSED';
   const amtNum = Number(amountInput);
   const amtValid = amountInput.trim() !== '' && !Number.isNaN(amtNum) && amtNum >= 0;
+  // Margin is shown only when the rider received the money.
   const previewMargin =
-    settleOrder && settleClosed && amtValid ? amtNum - settleOrder.paidToRestaurant : null;
+    settleOrder && settleClosed && receivedBy === 'rider' && amtValid
+      ? amtNum - settleOrder.paidToRestaurant
+      : null;
+  const amountLabel = !settleClosed
+    ? 'Amount received from office'
+    : receivedBy === 'company'
+      ? 'Amount the company (office) received'
+      : receivedBy === 'rider'
+        ? 'Amount the office gave you'
+        : 'Amount received';
 
   return (
     <AppShell>
@@ -353,19 +360,15 @@ export function PendingFromOfficeScreen() {
                     <span className="font-semibold text-ink-900">{laterStats.count}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-ink-500">Office gave</span>
-                    <span className="font-semibold text-ink-900">{formatRsPlain(laterStats.received)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
                     <span className="text-ink-500">Received by you</span>
                     <span className="font-semibold text-ink-900">{formatRsPlain(laterStats.byRider)}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-ink-500">Received by company</span>
+                    <span className="text-ink-500">Received by company (office)</span>
                     <span className="font-semibold text-ink-900">{formatRsPlain(laterStats.byCompany)}</span>
                   </div>
                   <div className="flex items-center justify-between border-t border-ink-100 pt-1.5">
-                    <span className="font-semibold text-ink-700">Margin</span>
+                    <span className="font-semibold text-ink-700">Margin (orders you received)</span>
                     <span className={`font-bold ${marginCls(laterStats.margin)}`}>
                       {formatMargin(laterStats.margin)}
                     </span>
@@ -392,7 +395,9 @@ export function PendingFromOfficeScreen() {
                   const lm = later ? laterMarginOf(o) : null;
                   const rightLabel = later
                     ? o.officeReceivedAmount != null
-                      ? 'Office gave'
+                      ? o.officeReceivedBy === 'company'
+                        ? 'Company received'
+                        : 'Office gave you'
                       : 'Was owed'
                     : 'Received';
                   const rightAmount = later
@@ -420,15 +425,21 @@ export function PendingFromOfficeScreen() {
 
                       {later && (
                         <div className="mt-3 rounded-xl bg-ink-50 px-3 py-2.5">
-                          {lm != null && (
+                          {o.officeReceivedAmount != null && (
                             <div className="flex items-center justify-between text-sm">
                               <span className="text-ink-500">
-                                Received by {o.officeReceivedBy === 'company' ? 'company' : 'you'}
+                                Received by {o.officeReceivedBy === 'company' ? 'company (office)' : 'you'}
                               </span>
-                              <span className={`font-bold ${marginCls(lm)}`}>Margin {formatMargin(lm)}</span>
+                              {lm != null ? (
+                                <span className={`font-bold ${marginCls(lm)}`}>Margin {formatMargin(lm)}</span>
+                              ) : (
+                                <span className="font-semibold text-ink-600">Paid only, no margin</span>
+                              )}
                             </div>
                           )}
-                          <p className={`${lm != null ? 'mt-1 ' : ''}text-xs text-ink-500`}>
+                          <p
+                            className={`${o.officeReceivedAmount != null ? 'mt-1 ' : ''}text-xs text-ink-500`}
+                          >
                             {laterSettlementNote(o)}
                           </p>
                         </div>
@@ -463,7 +474,7 @@ export function PendingFromOfficeScreen() {
         )}
       </div>
 
-      {/* Settle one order: open duty asks the amount; closed duty also asks who received it */}
+      {/* Settle one order: an open duty asks the amount; a closed duty also asks who received it */}
       {settleOrder && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
@@ -476,41 +487,16 @@ export function PendingFromOfficeScreen() {
           />
           <div className="relative mx-auto max-h-[90vh] w-full max-w-[480px] overflow-y-auto rounded-t-3xl bg-white p-5 pb-6 shadow-xl sm:rounded-3xl">
             <h2 className="text-lg font-bold text-ink-900">
-              {settleClosed ? 'How much did the office give you?' : 'Amount received from office'}
+              {settleClosed ? 'Settle this order' : 'Amount received from office'}
             </h2>
             <p className="mt-1.5 text-sm text-ink-500">
               {settleOrder.orderNumber} · {settleOrder.restaurantName}
             </p>
             <p className="mt-1 text-xs text-ink-400">
               {settleClosed
-                ? `You paid the restaurant ${formatRsPlain(settleOrder.paidToRestaurant)}. That duty is closed, so its totals will not change. This is saved as a later settlement with a note in history.`
+                ? `You paid the restaurant ${formatRsPlain(settleOrder.paidToRestaurant)}. That duty is closed. This settlement is added to that day's totals and saved with a note in history.`
                 : "Your duty is still open, so this amount counts as today's collected money. It is filled with the restaurant amount. Change it only if the office paid a different amount."}
             </p>
-
-            <div className="mt-4">
-              <AmountInput
-                label={settleClosed ? 'Amount the office gave you' : 'Amount received from office'}
-                prefix="Rs."
-                value={amountInput}
-                onChange={(e) => {
-                  setAmountInput(e.target.value);
-                  setAmountError('');
-                }}
-                autoFocus
-              />
-              {amountError && <p className="mt-1.5 text-xs text-danger-600">{amountError}</p>}
-            </div>
-
-            {previewMargin !== null && (
-              <div
-                className={`mt-3 flex items-center justify-between rounded-xl border px-3 py-2.5 ${marginBoxCls(previewMargin)}`}
-              >
-                <span className="text-sm font-semibold text-ink-700">Margin on this order</span>
-                <span className={`text-lg font-bold ${marginCls(previewMargin)}`}>
-                  {formatMargin(previewMargin)}
-                </span>
-              </div>
-            )}
 
             {settleClosed && (
               <div className="mt-4">
@@ -520,8 +506,8 @@ export function PendingFromOfficeScreen() {
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      { value: 'rider' as OfficeReceiver, label: 'Received by me', sub: 'Cash in my hand', Icon: Bike },
-                      { value: 'company' as OfficeReceiver, label: 'Received by company', sub: 'Company has it', Icon: Building2 },
+                      { value: 'rider' as OfficeReceiver, label: 'Received by me', sub: 'The office gave me the money', Icon: Bike },
+                      { value: 'company' as OfficeReceiver, label: 'Received by company', sub: 'The company (office) kept the money', Icon: Building2 },
                     ]
                   ).map(({ value, label, sub, Icon }) => {
                     const active = receivedBy === value;
@@ -546,6 +532,38 @@ export function PendingFromOfficeScreen() {
                   })}
                 </div>
                 {receiverError && <p className="mt-1.5 text-xs text-danger-600">{receiverError}</p>}
+              </div>
+            )}
+
+            <div className="mt-4">
+              <AmountInput
+                label={amountLabel}
+                prefix="Rs."
+                value={amountInput}
+                onChange={(e) => {
+                  setAmountInput(e.target.value);
+                  setAmountError('');
+                }}
+                autoFocus={!settleClosed}
+              />
+              {amountError && <p className="mt-1.5 text-xs text-danger-600">{amountError}</p>}
+            </div>
+
+            {previewMargin !== null && (
+              <div
+                className={`mt-3 flex items-center justify-between rounded-xl border px-3 py-2.5 ${marginBoxCls(previewMargin)}`}
+              >
+                <span className="text-sm font-semibold text-ink-700">Margin on this order</span>
+                <span className={`text-lg font-bold ${marginCls(previewMargin)}`}>
+                  {formatMargin(previewMargin)}
+                </span>
+              </div>
+            )}
+
+            {settleClosed && receivedBy === 'company' && (
+              <div className="mt-3 rounded-xl bg-ink-50 px-3 py-2.5 text-xs text-ink-600">
+                The company (office) keeps this money, so this order is counted in Paid only. No margin is
+                added, and the amount is listed under Collected by Office.
               </div>
             )}
 
@@ -599,7 +617,7 @@ export function PendingFromOfficeScreen() {
         title="Undo this settlement?"
         description={
           dialog.kind === 'confirm-undo'
-            ? `${dialog.order.orderNumber} goes back to pending. The recorded amount (${formatRsPlain(dialog.order.officeReceivedAmount ?? 0)}) and who received it will be removed.`
+            ? `${dialog.order.orderNumber} goes back to pending. The recorded amount (${formatRsPlain(dialog.order.officeReceivedAmount ?? 0)}) and who received it will be removed, and that day's totals change back.`
             : ''
         }
         confirmLabel="Undo"
