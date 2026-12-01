@@ -48,15 +48,27 @@ export function OrderCard({
 
   if (variant === 'completed') {
     const later = badge === 'settled-later';
+    // Margin exists only when the rider received the money. It is null when
+    // the company (office) received it, or for an older settlement with no amount.
     const laterMargin = later ? laterMarginOf(order) : null;
-    // Two columns when there is no amount to show: still pending, or an
-    // older settlement made before the amount was recorded.
+    const companyReceived =
+      later && order.officeReceivedBy === 'company' && order.officeReceivedAmount != null;
+    // Two columns when there is no margin to show.
     const twoCol = badge === 'pending' || (later && laterMargin === null);
     const shownAmount = later
       ? (order.officeReceivedAmount ?? 0)
       : (order.collectedFromCustomer ?? 0);
     const shownMargin = later ? (laterMargin ?? 0) : margin;
-    const amountLabel = later ? 'Office gave' : badge === 'settled' ? 'Received' : 'Collected';
+    const amountLabel = later ? 'Office gave you' : badge === 'settled' ? 'Received' : 'Collected';
+    const rightLabel =
+      badge === 'pending' ? 'Office owes' : companyReceived ? 'Company received' : 'Settled after close';
+    const rightValue = companyReceived ? (order.officeReceivedAmount ?? 0) : order.paidToRestaurant;
+    const rightCls =
+      badge === 'pending'
+        ? 'text-warning-700'
+        : companyReceived
+          ? 'text-ink-700'
+          : 'text-success-600';
 
     return (
       <button onClick={onClick} className="no-tap w-full text-left">
@@ -82,17 +94,9 @@ export function OrderCard({
                 <p className="text-[11px] uppercase tracking-wide text-ink-400">Paid</p>
                 <p className="text-sm font-semibold text-ink-700">{formatRsPlain(order.paidToRestaurant)}</p>
               </div>
-              <div>
-                <p className="text-[11px] uppercase tracking-wide text-ink-400">
-                  {badge === 'pending' ? 'Office owes' : 'Settled after close'}
-                </p>
-                <p
-                  className={`text-sm font-bold ${
-                    badge === 'pending' ? 'text-warning-700' : 'text-success-600'
-                  }`}
-                >
-                  {formatRsPlain(order.paidToRestaurant)}
-                </p>
+                <div>
+                <p className="text-[11px] uppercase tracking-wide text-ink-400">{rightLabel}</p>
+                <p className={`text-sm font-bold ${rightCls}`}>{formatRsPlain(rightValue)}</p>
               </div>
             </div>
           ) : (
