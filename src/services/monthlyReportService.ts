@@ -29,6 +29,11 @@ export const monthlyReportService = {
       officePending: data?.office_pending ?? 0,
       officeSettled: data?.office_settled ?? 0,
       officePendingOrders: data?.office_pending_orders ?? 0,
+      laterOrders: data?.later_orders ?? 0,
+      laterReceived: data?.later_received ?? 0,
+      laterMargin: data?.later_margin ?? 0,
+      laterByRider: data?.later_by_rider ?? 0,
+      laterByCompany: data?.later_by_company ?? 0,
     };
   },
 };
