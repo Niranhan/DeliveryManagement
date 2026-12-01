@@ -1,5 +1,5 @@
 import type { Order } from '@/types';
-import { marginOf } from '@/types';
+import { marginOf, isOfficeSettledLater } from '@/types';
 
 export interface DayStats {
   totalOrders: number;
@@ -7,6 +7,10 @@ export interface DayStats {
   totalCollected: number;
   totalMargin: number;
   officeOwesMe: number;
+  // Office orders paid after their duty closed and received by the company
+  // (office). Counted in Paid only; the money stays with the company.
+  officeCollected: number;
+  officeCollectedOrders: Order[];
   activeCount: number;
   completedCount: number;
 }
@@ -15,26 +19,40 @@ export function computeStats(orders: Order[]): DayStats {
   let totalPaid = 0;
   let totalCollected = 0;
   let officeOwesMe = 0;
+  let officeCollected = 0;
+  let companyPaid = 0;
   let activeCount = 0;
   let completedCount = 0;
+  const officeCollectedOrders: Order[] = [];
 
   for (const o of orders) {
     if (o.status === 'WAITING') {
       activeCount++;
-      // A waiting order marked as office payment is not money the rider
-      // will collect from the customer, so keep it out of paid and margin.
+      // A waiting order marked "Paid to Office" is not money the rider will
+      // collect from the customer, so keep it out of paid and margin.
       if (o.collectionMode !== 'office') totalPaid += o.paidToRestaurant;
     } else if (o.status === 'COMPLETED') {
       completedCount++;
       if (o.collectedFromCustomer != null) {
-        // Normal money: rider orders AND office orders settled before close.
+        // Rider orders AND office orders settled before the duty closed.
         totalPaid += o.paidToRestaurant;
         totalCollected += o.collectedFromCustomer;
       } else if (o.collectionMode === 'office' && o.officeSettlementStatus === 'pending') {
         // The office owes this back. Shown separately, never as a loss.
         officeOwesMe += o.paidToRestaurant;
+      } else if (isOfficeSettledLater(o) && o.officeReceivedAmount != null) {
+        // Settled after the duty closed, with a recorded amount.
+        totalPaid += o.paidToRestaurant;
+        if (o.officeReceivedBy === 'company') {
+          // The rider paid the restaurant but never got the money.
+          companyPaid += o.paidToRestaurant;
+          officeCollected += o.officeReceivedAmount;
+          officeCollectedOrders.push(o);
+        } else {
+          totalCollected += o.officeReceivedAmount;
+        }
       }
-      // Office orders settled after close are ignored here on purpose.
+      // Older settlements with no recorded amount stay out of every total.
     }
   }
 
@@ -42,8 +60,12 @@ export function computeStats(orders: Order[]): DayStats {
     totalOrders: activeCount + completedCount,
     totalPaid,
     totalCollected,
-    totalMargin: totalCollected - totalPaid,
+    // Margin ignores orders the company received: there is nothing to
+    // subtract the restaurant payment from.
+    totalMargin: totalCollected - (totalPaid - companyPaid),
     officeOwesMe,
+    officeCollected,
+    officeCollectedOrders,
     activeCount,
     completedCount,
   };
@@ -99,8 +121,9 @@ export interface LaterSettlementStats {
   unrecorded: number;
 }
 
-// Office orders the office paid after their duty closed. Kept separate
-// from the day's totals, which stay frozen.
+// Office orders the office paid after their duty closed. Used for the
+// summary on the Pending from Office screen. Margin counts only money the
+// rider received.
 export function computeLaterSettlements(orders: Order[]): LaterSettlementStats {
   const stats: LaterSettlementStats = {
     count: 0,
@@ -125,9 +148,12 @@ export function computeLaterSettlements(orders: Order[]): LaterSettlementStats {
       continue;
     }
     stats.received += o.officeReceivedAmount;
-    stats.margin += o.officeReceivedAmount - o.paidToRestaurant;
-    if (o.officeReceivedBy === 'company') stats.byCompany += o.officeReceivedAmount;
-    else stats.byRider += o.officeReceivedAmount;
+    if (o.officeReceivedBy === 'company') {
+      stats.byCompany += o.officeReceivedAmount;
+    } else {
+      stats.byRider += o.officeReceivedAmount;
+      stats.margin += o.officeReceivedAmount - o.paidToRestaurant;
+    }
   }
   return stats;
 }
