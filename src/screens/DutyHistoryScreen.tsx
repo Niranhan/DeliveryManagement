@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { dutyService } from '@/services/dutyService';
 import { orderService } from '@/services/dataService';
+import { settingsService } from '@/services/settingsService';
 import type { Duty, Order } from '@/types';
 import { formatRsPlain, formatMargin } from '@/types';
 import { computeStats } from '@/utils/stats';
@@ -62,7 +63,14 @@ export function DutyHistoryScreen() {
     setDownloadingId(duty.id);
     setDownloadError(null);
     try {
-      await generateDutyReportPdf({ duty, orders });
+            // Read the saved name right now so the PDF always has the latest one.
+      let riderName = '';
+      try {
+        riderName = (await settingsService.get()).displayName;
+      } catch {
+        // The PDF still works without a name.
+      }
+      await generateDutyReportPdf({ duty, orders, riderName });
     } catch (e) {
       const msg =
         e instanceof Error && e.message
