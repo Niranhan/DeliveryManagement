@@ -21,9 +21,14 @@ interface DutyReportData {
   duty: Duty;
   orders: Order[];
   user?: User | null;
+  // The delivery person's name, shown at the top: "Sagar Patel's Duty".
+  riderName?: string;
 }
 
-export async function generateDutyReportPdf({ duty, orders, user }: DutyReportData): Promise<void> {
+const possessive = (name: string): string =>
+  name.toLowerCase().endsWith('s') ? `${name}'` : `${name}'s`;
+
+export async function generateDutyReportPdf({ duty, orders, user, riderName }: DutyReportData): Promise<void> {
   const { default: jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
