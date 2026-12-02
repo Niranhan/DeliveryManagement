@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { AmountInput } from '@/components/ui/AmountInput';
+import { ReportSettingsCard } from '@/components/ReportSettingsCard';
 import {
   BarChart3,
   LogOut,
@@ -194,6 +195,8 @@ export function MoreScreen() {
             </div>
           </div>
         </div>
+
+      <ReportSettingsCard />
 
         <div className="space-y-2.5">
           <button
