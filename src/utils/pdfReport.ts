@@ -57,10 +57,19 @@ export async function generateDutyReportPdf({ duty, orders, user, riderName }: D
     return t + '..';
   };
 
+  const name = riderName?.trim();
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('Duty Closing Report', margin, y);
+  doc.setFontSize(18);
+  const title = name ? `${possessive(name)} Duty` : 'Duty Closing Report';
+  doc.text(fitText(title, contentWidth), margin, y);
   y += 7;
+  if (name) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(11);
+    doc.setTextColor(100, 100, 100);
+    doc.text('Duty Closing Report', margin, y);
+    y += 6;
+  }
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
